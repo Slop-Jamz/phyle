@@ -155,5 +155,5 @@ finally:
             print(f"--- desktop peer ({name})\n" + open(f"{OUT}/peer-{name}.log").read()[-3000:])
     log = adb("logcat", "-d", check=False)
     open(f"{OUT}/logcat.txt", "w").write(log)
-    print("--- app log\n" + "\n".join([l for l in log.splitlines() if re.search(r"flutter |AndroidRuntime|FATAL|app\.phyle.*(E|died)", l)][-40:]))
+    print("--- app log\n" + "\n".join([l for l in log.splitlines() if re.search(r"flutter |E AndroidRuntime|FATAL|app\.phyle.*(E|died)", l)][-40:]))
 sys.exit(failed)
