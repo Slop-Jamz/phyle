@@ -1,0 +1,13 @@
+name = "phyle-signaling"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# One Durable Object per room code. Rooms are ephemeral: they exist
+# only while the two peers are introducing themselves.
+[[durable_objects.bindings]]
+name = "PHYLE_ROOMS"
+class_name = "PhyleRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PhyleRoom"]

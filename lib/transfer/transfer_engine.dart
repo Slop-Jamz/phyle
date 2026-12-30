@@ -1,0 +1,449 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path_provider/path_provider.dart';
+
+import '../config.dart';
+import '../models.dart';
+import 'transfer_link.dart';
+
+/// What a peer is asking to send us. The UI shows this and the user
+/// accepts or declines before a single byte is written to disk.
+class IncomingOffer {
+  const IncomingOffer({required this.peerName, required this.files});
+
+  final String peerName;
+  final List<OfferedFile> files;
+
+  int get totalBytes => files.fold(0, (sum, f) => sum + f.size);
+}
+
+class TransferDeclined implements Exception {
+  @override
+  String toString() => 'The other device declined the transfer.';
+}
+
+class TransferCancelled implements Exception {
+  TransferCancelled({this.byPeer = false});
+
+  final bool byPeer;
+
+  @override
+  String toString() => byPeer
+      ? 'The other device cancelled the transfer.'
+      : 'Transfer cancelled.';
+}
+
+/// One ordered inbox for everything the peer sends. Control messages and
+/// file data stay in arrival order, so data can never slip past while the
+/// receiver is busy (for example creating the output file).
+class _Inbox {
+  _Inbox(TransferLink link) {
+    _subscription = link.messages.listen(
+      (message) {
+        Object item = message;
+        if (message is String) {
+          try {
+            item = Map<String, dynamic>.from(jsonDecode(message) as Map);
+          } catch (_) {
+            return; // not ours; ignore
+          }
+          if ((item as Map)['t'] == 'cancel') peerCancelled = true;
+        }
+        _queue.add(item);
+        _wake();
+      },
+      onDone: () {
+        _closed = true;
+        if (!_gone.isCompleted) _gone.complete();
+        _wake();
+      },
+    );
+  }
+
+  final Queue<Object> _queue = Queue();
+  final Completer<void> _gone = Completer();
+  Completer<void>? _waiter;
+  bool _closed = false;
+  late final StreamSubscription<Object> _subscription;
+
+  /// Set as soon as a cancel arrives, even while we are busy sending.
+  bool peerCancelled = false;
+
+  /// Completes when the peer disconnects.
+  Future<void> get gone => _gone.future;
+
+  void _wake() {
+    final waiter = _waiter;
+    _waiter = null;
+    waiter?.complete();
+  }
+
+  /// Next item: control message (Map) or file data (Uint8List).
+  /// Returns null after [timeout] so callers can poll for cancellation.
+  Future<Object?> _poll(Duration timeout) async {
+    if (_queue.isEmpty) {
+      if (_closed) throw PeerDisconnected();
+      final waiter = _waiter = Completer<void>();
+      await waiter.future.timeout(timeout, onTimeout: () {});
+      if (_queue.isEmpty) {
+        if (_closed) throw PeerDisconnected();
+        return null;
+      }
+    }
+    return _queue.removeFirst();
+  }
+
+  Future<Object> next({
+    required Duration timeout,
+    required bool Function() isCancelled,
+  }) async {
+    final watch = Stopwatch()..start();
+    while (true) {
+      if (isCancelled()) throw TransferCancelled();
+      final item = await _poll(const Duration(milliseconds: 200));
+      if (item is Map && item['t'] == 'cancel') {
+        throw TransferCancelled(byPeer: true);
+      }
+      if (item != null) return item;
+      if (watch.elapsed > timeout) {
+        throw TimeoutException('The other device stopped responding.');
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> nextControl({
+    Duration timeout = const Duration(minutes: 2),
+    required bool Function() isCancelled,
+  }) async {
+    final item = await next(timeout: timeout, isCancelled: isCancelled);
+    if (item is Map<String, dynamic>) return item;
+    throw StateError('Unexpected file data from peer');
+  }
+
+  Future<void> dispose() => _subscription.cancel();
+}
+
+class _Speedometer {
+  final Stopwatch _watch = Stopwatch()..start();
+  int _lastBytes = 0;
+  int _lastMillis = 0;
+  double _rate = 0;
+
+  double update(int totalBytes) {
+    final millis = _watch.elapsedMilliseconds;
+    final elapsed = millis - _lastMillis;
+    if (elapsed >= 250) {
+      final instant = (totalBytes - _lastBytes) * 1000 / elapsed;
+      _rate = _rate == 0 ? instant : _rate * 0.7 + instant * 0.3;
+      _lastBytes = totalBytes;
+      _lastMillis = millis;
+    }
+    return _rate;
+  }
+}
+
+/// Where received files land: Downloads where the platform has one
+/// (Windows/macOS/Android), otherwise the app documents folder
+/// (iOS — visible in the Files app, see Info.plist file sharing).
+Future<Directory> receiveDirectory() async {
+  Directory? dir;
+  try {
+    dir = await getDownloadsDirectory();
+  } catch (_) {
+    dir = null;
+  }
+  dir ??= await getApplicationDocumentsDirectory();
+  final phyleDir = Directory('${dir.path}${Platform.pathSeparator}Phyle');
+  if (!await phyleDir.exists()) await phyleDir.create(recursive: true);
+  return phyleDir;
+}
+
+Future<File> _uniqueFile(Directory dir, String name) async {
+  final safe = safeFileName(name);
+  var candidate = File('${dir.path}${Platform.pathSeparator}$safe');
+  if (!await candidate.exists()) return candidate;
+  final dot = safe.lastIndexOf('.');
+  final stem = dot > 0 ? safe.substring(0, dot) : safe;
+  final ext = dot > 0 ? safe.substring(dot) : '';
+  for (var i = 1; ; i++) {
+    candidate = File('${dir.path}${Platform.pathSeparator}$stem ($i)$ext');
+    if (!await candidate.exists()) return candidate;
+  }
+}
+
+/// The file-transfer protocol over an open [TransferLink].
+///
+/// Control messages are JSON text; file contents are binary chunks.
+///   sender   -> {"t":"offer","from":name,"files":[{name,size}...]}
+///   receiver -> {"t":"accept"} | {"t":"decline"}
+///   per file:  {"t":"file-start","name":...,"size":...}
+///              (binary chunks)
+///              {"t":"file-end"}
+///   receiver -> {"t":"file-saved","name":...}
+///   sender   -> {"t":"all-done"}   receiver -> {"t":"done-ack"}
+///   either   -> {"t":"cancel"}
+class TransferEngine {
+  /// Send [files] over an already-connected [session].
+  /// Returns when every file is acknowledged saved by the peer.
+  static Future<void> sendFiles({
+    required TransferLink session,
+    required List<QueuedFile> files,
+    required String ownName,
+    required String peerName,
+    required void Function(TransferProgress progress) onProgress,
+    required bool Function() isCancelled,
+  }) async {
+    final inbox = _Inbox(session);
+    try {
+      await session.sendText(
+        jsonEncode({
+          't': 'offer',
+          'from': ownName,
+          'files': files.map((f) => f.toWire()).toList(),
+        }),
+      );
+      // A person has to walk over and tap Accept; give them time.
+      final reply = await inbox.nextControl(
+        timeout: const Duration(minutes: 10),
+        isCancelled: isCancelled,
+      );
+      if (reply['t'] == 'decline') throw TransferDeclined();
+      if (reply['t'] != 'accept') {
+        throw StateError('Unexpected reply from peer: ${reply['t']}');
+      }
+
+      final totalBytes = files.fold<int>(0, (sum, f) => sum + f.size);
+      var sentBytes = 0;
+      final speed = _Speedometer();
+      var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
+
+      void report(int index, String name, {bool force = false}) {
+        final now = DateTime.now();
+        if (!force && now.difference(lastReport).inMilliseconds < 100) return;
+        lastReport = now;
+        onProgress(
+          TransferProgress(
+            peerName: peerName,
+            fileName: name,
+            fileIndex: index,
+            fileCount: files.length,
+            bytesDone: sentBytes,
+            bytesTotal: totalBytes,
+            bytesPerSecond: speed.update(sentBytes),
+          ),
+        );
+      }
+
+      for (var i = 0; i < files.length; i++) {
+        final file = files[i];
+        await session.sendText(
+          jsonEncode({'t': 'file-start', 'name': file.name, 'size': file.size}),
+        );
+        report(i, file.name, force: true);
+
+        final raf = await File(file.path).open();
+        try {
+          while (true) {
+            if (isCancelled()) throw TransferCancelled();
+            if (inbox.peerCancelled) throw TransferCancelled(byPeer: true);
+            final chunk = await raf.read(PhyleConfig.chunkSize);
+            if (chunk.isEmpty) break;
+            await session.sendBinary(chunk);
+            sentBytes += chunk.length;
+            report(i, file.name);
+          }
+        } finally {
+          await raf.close();
+        }
+
+        await session.sendText(jsonEncode({'t': 'file-end'}));
+        report(i, file.name, force: true);
+        final ack = await inbox.nextControl(
+          timeout: const Duration(minutes: 10),
+          isCancelled: isCancelled,
+        );
+        if (ack['t'] != 'file-saved') {
+          throw StateError('Unexpected reply from peer: ${ack['t']}');
+        }
+      }
+
+      await session.sendText(jsonEncode({'t': 'all-done'}));
+      // Best-effort final ack; the files are already saved either way.
+      try {
+        await inbox.nextControl(
+          timeout: const Duration(seconds: 10),
+          isCancelled: () => false,
+        );
+      } catch (_) {}
+    } catch (e) {
+      await _notifyCancel(session, e);
+      rethrow;
+    } finally {
+      await inbox.dispose();
+    }
+  }
+
+  /// Tell the peer we stopped, unless it already knows.
+  static Future<void> _notifyCancel(TransferLink session, Object error) async {
+    if (error is PeerDisconnected || error is TransferDeclined) return;
+    if (error is TransferCancelled && error.byPeer) return;
+    try {
+      await session.sendText(jsonEncode({'t': 'cancel'}));
+    } catch (_) {}
+  }
+
+  /// Receive files over an already-connected [session].
+  /// [decide] is asked once, with the full offer, before anything is
+  /// written. Returns history entries for files actually saved.
+  static Future<List<HistoryEntry>> receiveFiles({
+    required TransferLink session,
+    required Future<bool> Function(IncomingOffer offer) decide,
+    required void Function(TransferProgress progress) onProgress,
+    required bool Function() isCancelled,
+    Directory? saveTo,
+  }) async {
+    final inbox = _Inbox(session);
+    final saved = <HistoryEntry>[];
+    RandomAccessFile? output;
+    File? partialFile;
+    try {
+      final offerMessage = await inbox.nextControl(isCancelled: isCancelled);
+      if (offerMessage['t'] != 'offer') {
+        throw StateError('Unexpected message from peer: ${offerMessage['t']}');
+      }
+      final offer = IncomingOffer(
+        peerName: offerMessage['from'] as String? ?? 'Unknown device',
+        files: (offerMessage['files'] as List<dynamic>? ?? [])
+            .map(
+              (f) => OfferedFile.fromWire(Map<String, dynamic>.from(f as Map)),
+            )
+            .toList(),
+      );
+
+      final accepted = await Future.any([
+        decide(offer),
+        inbox.gone.then<bool>((_) => throw PeerDisconnected()),
+      ]);
+      if (!accepted) {
+        await session.sendText(jsonEncode({'t': 'decline'}));
+        return saved;
+      }
+      await session.sendText(jsonEncode({'t': 'accept'}));
+
+      final dir = saveTo ?? await receiveDirectory();
+      var receivedBytes = 0;
+      final speed = _Speedometer();
+      var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
+      var currentIndex = 0;
+      var currentName = '';
+
+      void report({bool force = false}) {
+        final now = DateTime.now();
+        if (!force && now.difference(lastReport).inMilliseconds < 100) return;
+        lastReport = now;
+        onProgress(
+          TransferProgress(
+            peerName: offer.peerName,
+            fileName: currentName,
+            fileIndex: currentIndex,
+            fileCount: offer.files.length,
+            bytesDone: receivedBytes,
+            bytesTotal: offer.totalBytes,
+            bytesPerSecond: speed.update(receivedBytes),
+          ),
+        );
+      }
+
+      for (var i = 0; i < offer.files.length; i++) {
+        final start = await inbox.nextControl(isCancelled: isCancelled);
+        if (start['t'] != 'file-start') {
+          throw StateError('Unexpected message from peer: ${start['t']}');
+        }
+        currentIndex = i;
+        currentName = safeFileName(start['name'] as String? ?? 'file');
+        final expectedSize = (start['size'] as num?)?.toInt() ?? 0;
+        partialFile = await _uniqueFile(dir, currentName);
+        output = await partialFile.open(mode: FileMode.write);
+        var fileBytes = 0;
+        report(force: true);
+
+        while (true) {
+          final item = await inbox.next(
+            timeout: const Duration(minutes: 2),
+            isCancelled: isCancelled,
+          );
+          if (item is Uint8List) {
+            await output.writeFrom(item);
+            fileBytes += item.length;
+            receivedBytes += item.length;
+            report();
+          } else if (item is Map && item['t'] == 'file-end') {
+            break;
+          } else {
+            throw StateError(
+              'Unexpected message from peer during $currentName',
+            );
+          }
+        }
+        await output.close();
+        output = null;
+
+        if (fileBytes != expectedSize) {
+          // Truncated/corrupt: do not keep a silently broken file.
+          try {
+            await partialFile.delete();
+          } catch (_) {}
+          throw StateError(
+            '$currentName arrived incomplete ($fileBytes of $expectedSize bytes).',
+          );
+        }
+
+        saved.add(
+          HistoryEntry(
+            fileName: currentName,
+            size: fileBytes,
+            peerName: offer.peerName,
+            direction: TransferDirection.received,
+            at: DateTime.now(),
+            savedPath: partialFile.path,
+          ),
+        );
+        partialFile = null;
+        report(force: true);
+        await session.sendText(
+          jsonEncode({'t': 'file-saved', 'name': currentName}),
+        );
+      }
+
+      // Every file is already saved; a lost goodbye must not look like failure.
+      try {
+        final done = await inbox.nextControl(
+          timeout: const Duration(seconds: 10),
+          isCancelled: () => false,
+        );
+        if (done['t'] == 'all-done') {
+          await session.sendText(jsonEncode({'t': 'done-ack'}));
+        }
+      } catch (_) {}
+      return saved;
+    } catch (e) {
+      await _notifyCancel(session, e);
+      // Clean up a partial file; never leave half a file looking whole.
+      try {
+        await output?.close();
+      } catch (_) {}
+      if (partialFile != null) {
+        try {
+          await partialFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      await inbox.dispose();
+    }
+  }
+}

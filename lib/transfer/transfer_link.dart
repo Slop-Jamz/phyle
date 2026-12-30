@@ -1,0 +1,20 @@
+import 'dart:typed_data';
+
+/// The other device went away before the transfer finished.
+class PeerDisconnected implements Exception {
+  @override
+  String toString() => 'The other device disconnected.';
+}
+
+/// What the transfer protocol needs from a connection: ordered, reliable
+/// messages. [PeerSession] provides it over WebRTC; tests use memory.
+abstract class TransferLink {
+  /// Incoming messages in order: [String] for control JSON, [Uint8List] for
+  /// file data. Buffers until listened to; closes when the peer is gone.
+  Stream<Object> get messages;
+
+  Future<void> sendText(String text);
+
+  /// Sends file data, waiting while too much is already queued.
+  Future<void> sendBinary(Uint8List chunk);
+}

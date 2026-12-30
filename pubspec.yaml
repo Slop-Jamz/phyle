@@ -1,0 +1,40 @@
+name: phyle
+description: "Phyle — peer-to-peer file transfer. Room-code pairing, direct WebRTC transfer, no account, files never touch a server."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.3
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+
+  # Real peer-to-peer transport: WebRTC data channels (DTLS-encrypted by spec).
+  flutter_webrtc: ^1.8.0
+  # Signaling transport to the tiny relay (SDP/ICE introduction only).
+  web_socket_channel: ^3.0.0
+  # Nearby discovery: mDNS/Bonjour broadcast + browse on the LAN.
+  bonsoir: 7.1.5
+  # Pick files to send.
+  file_picker: ^10.3.2
+  # Drag-and-drop onto the window (desktop).
+  desktop_drop: 0.8.4
+  # Where received files land (Downloads / documents per platform).
+  path_provider: ^2.1.7
+  # Local-only transfer history + device name.
+  shared_preferences: ^2.5.6
+  # QR code for the receive code.
+  qr_flutter: ^4.1.0
+  cryptography: ^2.9.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,218 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../state/phyle_controller.dart';
+import 'widgets.dart';
+
+class ReceiveScreen extends StatefulWidget {
+  const ReceiveScreen({super.key, required this.controller});
+
+  final PhyleController controller;
+
+  @override
+  State<ReceiveScreen> createState() => _ReceiveScreenState();
+}
+
+class _ReceiveScreenState extends State<ReceiveScreen> {
+  PhyleController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    // Opening Receive means "I'm ready" — start both paths immediately.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!controller.isReceiving &&
+          controller.phase != SessionPhase.transferring) {
+        controller.startReceiving();
+      }
+    });
+  }
+
+  Future<void> _editName() async {
+    final textController = TextEditingController(text: controller.deviceName);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Device name'),
+        content: TextField(
+          controller: textController,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'How this device appears to nearby senders',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, textController.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (name != null) await controller.setDeviceName(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final code = controller.roomCode;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      children: [
+        Text(
+          'Receive',
+          style: Theme.of(context).textTheme.displaySmall
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Keep Phyle open on this screen while files arrive.',
+          style: TextStyle(color: scheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 24),
+
+        GroupCard(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
+            child: Column(
+              children: [
+                Icon(
+                  platformIcon(PhyleController.platformName),
+                  size: 40,
+                  color: scheme.primary,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      controller.deviceName,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      onPressed: _editName,
+                      tooltip: 'Rename this device',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                if (code != null) ...[
+                  QrImageView(
+                    data: 'phyle:$code',
+                    size: 168,
+                    backgroundColor: Colors.white,
+                    padding: const EdgeInsets.all(12),
+                  ),
+                  const SizedBox(height: 20),
+                  FittedBox(
+                    child: Text(
+                      code,
+                      style: const TextStyle(
+                        fontSize: 40,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 6,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Give this code to the sender, '
+                    'on any network.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
+                ] else
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: CircularProgressIndicator(),
+                  ),
+              ],
+            ),
+          ),
+        ),
+
+        const SectionLabel(
+          icon: Icons.wifi,
+          title: 'Nearby',
+          subtitle:
+              'Same Wi-Fi network. You appear automatically — '
+              'no code needed.',
+          tag: 'Automatic',
+        ),
+        GroupCard(
+          child: ListTile(
+            leading: Icon(
+              controller.isReceiving
+                  ? Icons.wifi_tethering
+                  : Icons.wifi_off_outlined,
+              color: scheme.primary,
+            ),
+            title: Text(
+              controller.isReceiving
+                  ? 'Visible to nearby devices'
+                  : 'Not visible',
+            ),
+            subtitle: Text(
+              controller.isReceiving
+                  ? 'Senders on this Wi-Fi can tap ${controller.deviceName}.'
+                  : 'Tap below to become visible again.',
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.tonal(
+                onPressed: () => controller.startReceiving(),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                child: const Text('New code'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: controller.isReceiving
+                    ? () => controller.stopReceiving()
+                    : null,
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                child: const Text('Stop receiving'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.lock_outline, size: 14, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Text(
+              'End-to-end encrypted, peer-to-peer',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

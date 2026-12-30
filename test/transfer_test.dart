@@ -1,0 +1,174 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:phyle/models.dart';
+import 'package:phyle/transfer/transfer_engine.dart';
+import 'package:phyle/transfer/transfer_link.dart';
+
+/// Two ends of an in-memory connection.
+class MemoryLink implements TransferLink {
+  final StreamController<Object> incoming = StreamController();
+  late final MemoryLink peer;
+
+  static (MemoryLink, MemoryLink) pair() {
+    final a = MemoryLink(), b = MemoryLink();
+    a.peer = b;
+    b.peer = a;
+    return (a, b);
+  }
+
+  void disconnect() {
+    unawaited(incoming.close());
+    unawaited(peer.incoming.close());
+  }
+
+  void _deliver(Object message) {
+    if (peer.incoming.isClosed) throw PeerDisconnected();
+    peer.incoming.add(message);
+  }
+
+  @override
+  Stream<Object> get messages => incoming.stream;
+  @override
+  Future<void> sendText(String text) async => _deliver(text);
+  @override
+  Future<void> sendBinary(Uint8List chunk) async {
+    // Slow enough that throttled progress reports happen mid-file.
+    await Future<void>.delayed(const Duration(milliseconds: 4));
+    _deliver(chunk);
+  }
+}
+
+void main() {
+  late Directory temp;
+  late Directory inbox;
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('phyle_test');
+    inbox = await Directory('${temp.path}/in').create();
+  });
+  tearDown(() => temp.delete(recursive: true));
+
+  Future<QueuedFile> file(String name, int size) async {
+    final random = Random(size);
+    final f = File('${temp.path}/$name');
+    await f.writeAsBytes(List.generate(size, (_) => random.nextInt(256)));
+    return QueuedFile(path: f.path, name: name, size: size);
+  }
+
+  Future<void> send(
+    TransferLink link,
+    List<QueuedFile> files, {
+    bool Function()? isCancelled,
+    void Function(TransferProgress)? onProgress,
+  }) => TransferEngine.sendFiles(
+    session: link,
+    files: files,
+    ownName: 'A',
+    peerName: 'B',
+    onProgress: onProgress ?? (_) {},
+    isCancelled: isCancelled ?? () => false,
+  );
+
+  Future<List<HistoryEntry>> receive(
+    TransferLink link, {
+    Future<bool> Function(IncomingOffer)? decide,
+    bool Function()? isCancelled,
+    void Function(TransferProgress)? onProgress,
+  }) => TransferEngine.receiveFiles(
+    session: link,
+    decide: decide ?? (_) async => true,
+    onProgress: onProgress ?? (_) {},
+    isCancelled: isCancelled ?? () => false,
+    saveTo: inbox,
+  );
+
+  test('files arrive byte for byte, including empty ones', () async {
+    final (a, b) = MemoryLink.pair();
+    final files = [
+      await file('small.txt', 11),
+      await file('empty.txt', 0),
+      await file('big.bin', 3 * 1024 * 1024 + 7),
+    ];
+    final sending = send(a, files);
+    // The offer is already on the wire before the receiver listens.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final saved = await receive(b);
+    await sending;
+    expect(saved, hasLength(3));
+    for (var i = 0; i < files.length; i++) {
+      expect(
+        await File(saved[i].savedPath!).readAsBytes(),
+        await File(files[i].path).readAsBytes(),
+      );
+    }
+  });
+
+  test('declining writes nothing and tells the sender', () async {
+    final (a, b) = MemoryLink.pair();
+    final sending = expectLater(
+      send(a, [await file('x', 10)]),
+      throwsA(isA<TransferDeclined>()),
+    );
+    expect(await receive(b, decide: (_) async => false), isEmpty);
+    await sending;
+    expect(inbox.listSync(), isEmpty);
+  });
+
+  test('losing the peer fails both sides promptly', () async {
+    final (a, b) = MemoryLink.pair();
+    final asked = Completer<void>();
+    final sending = expectLater(
+      send(a, [await file('x', 10)]),
+      throwsA(isA<PeerDisconnected>()),
+    );
+    final receiving = expectLater(
+      receive(
+        b,
+        decide: (_) {
+          asked.complete();
+          return Completer<bool>().future; // nobody answers
+        },
+      ),
+      throwsA(isA<PeerDisconnected>()),
+    );
+    await asked.future;
+    a.disconnect();
+    await Future.wait([sending, receiving]).timeout(const Duration(seconds: 5));
+  });
+
+  for (final receiverCancels in [true, false]) {
+    test('cancel by ${receiverCancels ? 'receiver' : 'sender'} '
+        'stops both and removes the partial file', () async {
+      final (a, b) = MemoryLink.pair();
+      var cancelled = false;
+      void onProgress(TransferProgress p) {
+        if (p.bytesDone > 0) cancelled = true;
+      }
+
+      final files = [await file('big.bin', 4 * 1024 * 1024)];
+      await Future.wait([
+        expectLater(
+          receiverCancels
+              ? send(a, files)
+              : send(
+                  a,
+                  files,
+                  isCancelled: () => cancelled,
+                  onProgress: onProgress,
+                ),
+          throwsA(isA<TransferCancelled>()),
+        ),
+        expectLater(
+          receiverCancels
+              ? receive(b, isCancelled: () => cancelled, onProgress: onProgress)
+              : receive(b),
+          throwsA(isA<TransferCancelled>()),
+        ),
+      ]);
+      expect(inbox.listSync(), isEmpty);
+    });
+  }
+}

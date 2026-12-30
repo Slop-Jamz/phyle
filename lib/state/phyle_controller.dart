@@ -1,0 +1,362 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../config.dart';
+import '../discovery/bonsoir_discovery.dart';
+import '../discovery/discovery.dart';
+import '../models.dart';
+import '../signaling/auto_signaling.dart';
+import '../signaling/lan_signaling.dart';
+import '../signaling/relay_signaling.dart';
+import '../signaling/signaling_channel.dart';
+import '../transfer/peer_session.dart';
+import '../transfer/transfer_engine.dart';
+
+enum SessionPhase {
+  idle,
+  connecting,
+  waitingForPeer,
+  transferring,
+  done,
+  error,
+}
+
+/// App-wide state and orchestration. Plain ChangeNotifier — no state
+/// management package needed at this size.
+///
+/// Receiving model: tapping "Ready to receive" (or opening the Receive
+/// tab) starts BOTH paths at once — a room code on the relay and a LAN
+/// advertisement for Nearby. Whichever peer connects first wins; the
+/// other path is torn down for that session.
+class PhyleController extends ChangeNotifier {
+  PhyleController() {
+    _discovery = BonsoirDiscovery(ownDeviceName: deviceName);
+    _nearbySub = _discovery.devices.listen((devices) {
+      nearbyDevices = devices;
+      notifyListeners();
+    });
+  }
+
+  late final NearbyDiscovery _discovery;
+  late final StreamSubscription<List<NearbyDevice>> _nearbySub;
+
+  String deviceName = _defaultDeviceName();
+  List<NearbyDevice> nearbyDevices = [];
+  List<HistoryEntry> history = [];
+
+  // Receive side
+  String? roomCode;
+  bool get isReceiving => roomCode != null;
+  LanSignalingServer? _lanServer;
+  StreamSubscription<JsonSocketChannel>? _lanPeerSub;
+  JsonSocketChannel? _relayHost;
+
+  // Active session (either direction)
+  SessionPhase phase = SessionPhase.idle;
+  TransferProgress? progress;
+  String? statusMessage;
+  String? errorMessage;
+  IncomingOffer? pendingOffer;
+  Completer<bool>? _offerDecision;
+  bool _cancelRequested = false;
+  PeerSession? _activeSession;
+
+  static String _defaultDeviceName() {
+    final host = Platform.localHostname.trim();
+    if (host.isNotEmpty && host != 'localhost') return host;
+    return switch (Platform.operatingSystem) {
+      'windows' => 'Windows PC',
+      'macos' => 'Mac',
+      'android' => 'Android phone',
+      'ios' => 'iPhone',
+      _ => 'Phyle device',
+    };
+  }
+
+  static String get platformName => Platform.operatingSystem;
+
+  Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    deviceName = prefs.getString('deviceName') ?? deviceName;
+    history = HistoryEntry.decodeList(prefs.getString('history'));
+    notifyListeners();
+    // Browsing is cheap and makes Nearby feel instant on the Send tab.
+    try {
+      await _discovery.startBrowsing();
+    } catch (_) {
+      // mDNS unavailable (permission denied, odd network): Nearby just
+      // stays empty; the code path is unaffected.
+    }
+  }
+
+  Future<void> setDeviceName(String name) async {
+    deviceName = name.trim().isEmpty ? deviceName : name.trim();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('deviceName', deviceName);
+    notifyListeners();
+    if (isReceiving) await startReceiving(); // re-advertise under new name
+  }
+
+  Future<void> _saveHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('history', HistoryEntry.encodeList(history));
+  }
+
+  void _addHistory(List<HistoryEntry> entries) {
+    history = [...entries.reversed, ...history].take(200).toList();
+    notifyListeners();
+    unawaited(_saveHistory());
+  }
+
+  // ------------------------------------------------------------------
+  // Receiving
+  // ------------------------------------------------------------------
+
+  /// With [keepStatus], becomes visible again without hiding the result
+  /// banner of the transfer that just ended.
+  Future<void> startReceiving({bool keepStatus = false}) async {
+    await stopReceiving();
+    roomCode = RoomCode.generate();
+    if (!keepStatus) {
+      phase = SessionPhase.waitingForPeer;
+      statusMessage = 'Waiting for a sender…';
+      errorMessage = null;
+    }
+    notifyListeners();
+
+    // Path 1: Nearby — LAN signaling server + mDNS advertisement.
+    try {
+      _lanServer = await LanSignalingServer.start(PhyleConfig.lanSignalingPort);
+      _lanPeerSub = _lanServer!.peers.listen(_handleIncomingPeer);
+      await _discovery.startAdvertising(
+        deviceName: deviceName,
+        platform: platformName,
+        port: _lanServer!.port,
+      );
+    } catch (_) {
+      // LAN path unavailable (port taken, permission): code path remains.
+    }
+
+    // Path 2: room code, for senders on other networks.
+    final code = roomCode;
+    if (code == null) return; // stopped meanwhile
+    final host = PhyleConfig.ownRelay.isEmpty
+        ? AutoSignaling.host(code)
+        : RelaySignaling.host(code);
+    _relayHost = host;
+    unawaited(
+      host.peerJoined
+          .then((_) {
+            if (identical(host, _relayHost)) _handleIncomingPeer(host);
+          })
+          .catchError((_) {}),
+    );
+  }
+
+  Future<void> stopReceiving() async {
+    roomCode = null;
+    await _lanPeerSub?.cancel();
+    _lanPeerSub = null;
+    await _lanServer?.close();
+    _lanServer = null;
+    await _relayHost?.close();
+    _relayHost = null;
+    try {
+      await _discovery.stopAdvertising();
+    } catch (_) {}
+    if (phase == SessionPhase.waitingForPeer) {
+      phase = SessionPhase.idle;
+      statusMessage = null;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _handleIncomingPeer(JsonSocketChannel signaling) async {
+    if (_activeSession != null) {
+      await signaling.close(); // one transfer at a time in v1
+      return;
+    }
+    // This peer wins; stop advertising/hosting for other senders.
+    await _lanPeerSub?.cancel();
+    _lanPeerSub = null;
+    await _lanServer?.close();
+    _lanServer = null;
+    try {
+      await _discovery.stopAdvertising();
+    } catch (_) {}
+    if (!identical(signaling, _relayHost)) {
+      await _relayHost?.close();
+    }
+    _relayHost = null;
+    roomCode = null;
+
+    phase = SessionPhase.connecting;
+    statusMessage = 'Connecting…';
+    _cancelRequested = false;
+    notifyListeners();
+
+    try {
+      final session = await PeerSession.connectAsReceiver(signaling);
+      _activeSession = session;
+      phase = SessionPhase.transferring;
+      statusMessage = 'Connected. Waiting for file details…';
+      notifyListeners();
+      final saved = await TransferEngine.receiveFiles(
+        session: session,
+        decide: (offer) {
+          pendingOffer = offer;
+          _offerDecision = Completer<bool>();
+          notifyListeners();
+          return _offerDecision!.future;
+        },
+        onProgress: (p) {
+          progress = p;
+          notifyListeners();
+        },
+        isCancelled: () => _cancelRequested,
+      );
+      pendingOffer = null;
+      _addHistory(saved);
+      phase = SessionPhase.done;
+      statusMessage = saved.isEmpty
+          ? 'Transfer declined.'
+          : 'Received ${saved.length} file${saved.length == 1 ? '' : 's'}.';
+    } catch (e) {
+      phase = SessionPhase.error;
+      errorMessage = _friendlyError(e);
+    } finally {
+      pendingOffer = null;
+      await _activeSession?.close();
+      _activeSession = null;
+      progress = null;
+      notifyListeners();
+      // Ready for the next sender, with a fresh code.
+      await startReceiving(keepStatus: true);
+    }
+  }
+
+  void answerOffer(bool accept) {
+    final decision = _offerDecision;
+    pendingOffer = null;
+    notifyListeners();
+    if (decision != null && !decision.isCompleted) {
+      decision.complete(accept);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Sending
+  // ------------------------------------------------------------------
+
+  Future<void> sendToNearby(NearbyDevice device, List<QueuedFile> files) async {
+    await _send(
+      files: files,
+      peerName: device.name,
+      connect: () => connectLanSignaling(device.host, device.port),
+    );
+  }
+
+  Future<void> sendWithCode(String code, List<QueuedFile> files) async {
+    await _send(
+      files: files,
+      peerName: 'Code $code',
+      connect: () async => PhyleConfig.ownRelay.isEmpty
+          ? await AutoSignaling.guest(code)
+          : RelaySignaling.guest(code),
+    );
+  }
+
+  Future<void> _send({
+    required List<QueuedFile> files,
+    required String peerName,
+    required Future<JsonSocketChannel> Function() connect,
+  }) async {
+    if (_activeSession != null || files.isEmpty) return;
+    phase = SessionPhase.connecting;
+    statusMessage = 'Connecting to $peerName…';
+    errorMessage = null;
+    progress = null;
+    _cancelRequested = false;
+    notifyListeners();
+
+    try {
+      final signaling = await connect();
+      final session = await PeerSession.connectAsSender(signaling);
+      _activeSession = session;
+      phase = SessionPhase.transferring;
+      statusMessage = 'Waiting for the other device to accept…';
+      notifyListeners();
+      await TransferEngine.sendFiles(
+        session: session,
+        files: files,
+        ownName: deviceName,
+        peerName: peerName,
+        onProgress: (p) {
+          progress = p;
+          notifyListeners();
+        },
+        isCancelled: () => _cancelRequested,
+      );
+      _addHistory(
+        files
+            .map(
+              (f) => HistoryEntry(
+                fileName: f.name,
+                size: f.size,
+                peerName: peerName,
+                direction: TransferDirection.sent,
+                at: DateTime.now(),
+              ),
+            )
+            .toList(),
+      );
+      phase = SessionPhase.done;
+      statusMessage =
+          'Sent ${files.length} file${files.length == 1 ? '' : 's'} to $peerName.';
+    } catch (e) {
+      phase = SessionPhase.error;
+      errorMessage = _friendlyError(e);
+    } finally {
+      await _activeSession?.close();
+      _activeSession = null;
+      progress = null;
+      notifyListeners();
+    }
+  }
+
+  void cancelActive() {
+    _cancelRequested = true;
+    notifyListeners();
+  }
+
+  void resetStatus() {
+    if (phase == SessionPhase.done || phase == SessionPhase.error) {
+      phase = SessionPhase.idle;
+      statusMessage = null;
+      errorMessage = null;
+      notifyListeners();
+    }
+  }
+
+  String _friendlyError(Object e) {
+    if (e is TransferDeclined) return e.toString();
+    if (e is TransferCancelled) return e.toString();
+    if (e is TimeoutException) return e.message ?? 'Timed out.';
+    if (e is SocketException) {
+      return 'Could not reach the other device (${e.message}). '
+          'Check both devices are online and Phyle is open on the receiver.';
+    }
+    return e.toString();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_nearbySub.cancel());
+    unawaited(stopReceiving());
+    unawaited(_discovery.dispose());
+    super.dispose();
+  }
+}
