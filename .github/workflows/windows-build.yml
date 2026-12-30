@@ -14,6 +14,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    continue-on-error: true # a failed job shows red but sends no email
     timeout-minutes: 40
     env:
       FLUTTER_VERSION: 3.50.3

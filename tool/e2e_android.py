@@ -108,8 +108,8 @@ def phone_to_desktop():
         tap(find(r"Show roots"))
         tap(find(r"^\s*Downloads\s*$"))
     shot("5-picker")
-    tap(find(r"phone-file\.bin"))
-    find(r"phone-file\.bin[\s\S]*MB|Tap to choose files", 30)
+    tap(find(r"^\s*phone-file\.bin\s*$"))  # not its "Preview" button
+    find(r"Files go directly", 30)
     find(r"phone-file\.bin", 30)
     for _ in range(4):
         field = next((n for n in nodes() if n.cls == "android.widget.EditText"), None)
@@ -155,5 +155,5 @@ finally:
             print(f"--- desktop peer ({name})\n" + open(f"{OUT}/peer-{name}.log").read()[-3000:])
     log = adb("logcat", "-d", check=False)
     open(f"{OUT}/logcat.txt", "w").write(log)
-    print("--- app log\n" + "\n".join([l for l in log.splitlines() if re.search(r"flutter |AndroidRuntime|FATAL|app\.phyle.*(E|died)", l)][-40:]))
+    print("--- app log\n" + "\n".join([l for l in log.splitlines() if re.search(r"flutter |E AndroidRuntime|FATAL|app\.phyle.*(E|died)", l)][-40:]))
 sys.exit(failed)
