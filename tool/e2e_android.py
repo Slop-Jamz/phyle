@@ -108,8 +108,8 @@ def phone_to_desktop():
         tap(find(r"Show roots"))
         tap(find(r"^\s*Downloads\s*$"))
     shot("5-picker")
-    tap(find(r"phone-file\.bin"))
-    find(r"phone-file\.bin[\s\S]*MB|Tap to choose files", 30)
+    tap(find(r"^\s*phone-file\.bin\s*$"))  # not its "Preview" button
+    find(r"Files go directly", 30)
     find(r"phone-file\.bin", 30)
     for _ in range(4):
         field = next((n for n in nodes() if n.cls == "android.widget.EditText"), None)
