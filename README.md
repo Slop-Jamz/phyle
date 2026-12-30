@@ -13,7 +13,17 @@ Two ways to connect, labeled in the app exactly like this:
   like `ABCD-1234`; the sender types it. Free public message
   servers introduce the peers (encrypted), then step aside. No setup.
 
-## Quick start (Windows)
+## Download (Windows, 64-bit)
+
+**[Download Phyle for Windows](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-windows-x64.zip)**,
+extract the whole folder, and run `Phyle.exe` on both PCs. To receive,
+open **Receive** and click **Accept** when a file is offered.
+
+The app is not code-signed, so SmartScreen may warn you: choose
+**More info > Run anyway**. Allow **Private** networks when Windows
+Firewall asks.
+
+## Build from source (Windows)
 
 Prerequisites: Flutter (stable, current — this project wants
 Flutter >= 3.47 / Dart ^3.14) and Visual Studio with the
