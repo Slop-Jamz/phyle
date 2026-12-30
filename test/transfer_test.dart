@@ -37,7 +37,8 @@ class MemoryLink implements TransferLink {
   @override
   Future<void> sendBinary(Uint8List chunk) async {
     // Slow enough that throttled progress reports happen mid-file.
-    await Future<void>.delayed(const Duration(milliseconds: 4));
+    // 16 MB/s whatever the chunk size.
+    await Future<void>.delayed(Duration(milliseconds: chunk.length ~/ 16384));
     _deliver(chunk);
   }
 }

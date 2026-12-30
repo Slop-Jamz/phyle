@@ -23,6 +23,14 @@ The app is not code-signed, so SmartScreen may warn you: choose
 **More info > Run anyway**. Allow **Private** networks when Windows
 Firewall asks.
 
+## Download (Android 10 or newer)
+
+**[Download Phyle for Android](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-android.apk)**
+on your phone and open it. Android will ask you to allow installs from
+your browser. Received files go to **Downloads/Phyle**.
+
+Android and Windows send to each other, nearby or with a code.
+
 ## Build from source (Windows)
 
 Prerequisites: Flutter (stable, current — this project wants

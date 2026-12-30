@@ -88,7 +88,10 @@ def desktop_to_phone():
     shot("4-received")
     if p.wait(30):
         raise RuntimeError("desktop peer failed")
-    got = adb("exec-out", "cat", "'/sdcard/Download/Phyle/desktop photo.jpg'", binary=True)
+    print(adb("shell", "ls -lR /sdcard/Download /sdcard/Android/data/app.phyle/files 2>&1", check=False))
+    pulled = f"{OUT}/pulled.jpg"
+    adb("pull", "/sdcard/Download/Phyle/desktop photo.jpg", pulled)
+    got = open(pulled, "rb").read()
     assert sha(got) == sha(data), f"file differs: {len(got)} bytes"
     print(f"PASS desktop -> phone: {len(got)} bytes identical, in Download/Phyle")
 

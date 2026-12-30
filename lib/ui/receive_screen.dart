@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -15,6 +18,24 @@ class ReceiveScreen extends StatefulWidget {
 
 class _ReceiveScreenState extends State<ReceiveScreen> {
   PhyleController get controller => widget.controller;
+  String? _copiedCode;
+  Timer? _copiedTimer;
+
+  @override
+  void dispose() {
+    _copiedTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copyCode(String code) async {
+    await Clipboard.setData(ClipboardData(text: code));
+    if (!mounted) return;
+    setState(() => _copiedCode = code);
+    _copiedTimer?.cancel();
+    _copiedTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copiedCode = null);
+    });
+  }
 
   @override
   void initState() {
@@ -128,6 +149,15 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: () => _copyCode(code),
+                    icon: Icon(
+                      _copiedCode == code ? Icons.check : Icons.copy_outlined,
+                      size: 18,
+                    ),
+                    label: Text(_copiedCode == code ? 'Copied' : 'Copy code'),
+                  ),
+                  const SizedBox(height: 12),
                   Text(
                     'Give this code to the sender, '
                     'on any network.',

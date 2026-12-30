@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phyle/models.dart';
 import 'package:phyle/state/phyle_controller.dart';
@@ -46,6 +47,30 @@ void main() {
       expect(find.text('Accept'), findsNothing);
       expect(find.text('Drop files here, or tap to choose'), findsOneWidget);
     }
+  });
+
+  testWidgets('Copy code puts the code on the clipboard', (t) async {
+    String? copied;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    final controller = _FakeController()..roomCode = 'ABCD-1234';
+    await t.pumpWidget(PhyleApp(controller: controller));
+    await t.tap(find.text('Receive'));
+    await t.pump();
+    await t.ensureVisible(find.text('Copy code'));
+    await t.tap(find.text('Copy code'));
+    await t.pump();
+    expect(copied, 'ABCD-1234');
+    expect(find.text('Copied'), findsOneWidget);
+    await t.pump(const Duration(seconds: 3));
+    expect(find.text('Copy code'), findsOneWidget);
   });
 
   testWidgets('the dialog closes if the sender disconnects', (t) async {
