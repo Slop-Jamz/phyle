@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../android_bridge.dart';
 import '../config.dart';
 import '../discovery/bonsoir_discovery.dart';
 import '../discovery/discovery.dart';
@@ -80,7 +81,10 @@ class PhyleController extends ChangeNotifier {
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    deviceName = prefs.getString('deviceName') ?? deviceName;
+    deviceName =
+        prefs.getString('deviceName') ??
+        await AndroidBridge.deviceName() ??
+        deviceName;
     history = HistoryEntry.decodeList(prefs.getString('history'));
     notifyListeners();
     // Browsing is cheap and makes Nearby feel instant on the Send tab.
@@ -197,6 +201,7 @@ class PhyleController extends ChangeNotifier {
     statusMessage = 'Connecting…';
     _cancelRequested = false;
     notifyListeners();
+    unawaited(AndroidBridge.keepScreenOn(true));
 
     try {
       final session = await PeerSession.connectAsReceiver(signaling);
@@ -233,6 +238,7 @@ class PhyleController extends ChangeNotifier {
       _activeSession = null;
       progress = null;
       notifyListeners();
+      unawaited(AndroidBridge.keepScreenOn(false));
       // Ready for the next sender, with a fresh code.
       await startReceiving(keepStatus: true);
     }
@@ -281,6 +287,7 @@ class PhyleController extends ChangeNotifier {
     progress = null;
     _cancelRequested = false;
     notifyListeners();
+    unawaited(AndroidBridge.keepScreenOn(true));
 
     try {
       final signaling = await connect();
@@ -324,6 +331,7 @@ class PhyleController extends ChangeNotifier {
       _activeSession = null;
       progress = null;
       notifyListeners();
+      unawaited(AndroidBridge.keepScreenOn(false));
     }
   }
 

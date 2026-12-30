@@ -1,0 +1,65 @@
+// The desktop side of the Android end-to-end test (tool/e2e_android.py).
+// Uses the app's own pairing, connection and transfer code, without the UI.
+//
+// PEER_MODE=send|receive  PEER_CODE=ABCD-1234  PEER_PATH=<file or folder>
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:phyle/models.dart';
+import 'package:phyle/signaling/auto_signaling.dart';
+import 'package:phyle/transfer/peer_session.dart';
+import 'package:phyle/transfer/transfer_engine.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final env = Platform.environment;
+  final code = env['PEER_CODE']!;
+  final path = env['PEER_PATH']!;
+  void log(String message) => stdout.writeln('peer: $message');
+  try {
+    if (env['PEER_MODE'] == 'send') {
+      final session = await PeerSession.connectAsSender(
+        await AutoSignaling.guest(code),
+      );
+      log('connected');
+      final file = File(path);
+      await TransferEngine.sendFiles(
+        session: session,
+        files: [
+          QueuedFile(
+            path: path,
+            name: path.split('/').last,
+            size: await file.length(),
+          ),
+        ],
+        ownName: 'Desktop',
+        peerName: 'Phone',
+        onProgress: (_) {},
+        isCancelled: () => false,
+      );
+      log('sent');
+      await session.close();
+    } else {
+      final signaling = AutoSignaling.host(code);
+      log('waiting');
+      await signaling.peerJoined;
+      final session = await PeerSession.connectAsReceiver(signaling);
+      log('connected');
+      final saved = await TransferEngine.receiveFiles(
+        session: session,
+        decide: (_) async => true,
+        onProgress: (_) {},
+        isCancelled: () => false,
+        saveTo: Directory(path),
+      );
+      log('received ${saved.map((f) => f.savedPath).join(', ')}');
+      await session.close();
+    }
+    await stdout.flush();
+    exit(0);
+  } catch (e, stack) {
+    log('FAILED $e\n$stack');
+    await stdout.flush();
+    exit(1);
+  }
+}

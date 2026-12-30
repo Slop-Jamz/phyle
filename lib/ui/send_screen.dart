@@ -103,9 +103,14 @@ class _SendScreenState extends State<SendScreen> {
                     color: scheme.primary,
                   ),
                   const SizedBox(height: 10),
-                  const Text(
-                    'Drop files here, or tap to choose',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  Text(
+                    Platform.isAndroid || Platform.isIOS
+                        ? 'Tap to choose files'
+                        : 'Drop files here, or tap to choose',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(

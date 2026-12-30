@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../android_bridge.dart';
 import '../config.dart';
 import '../models.dart';
 import 'transfer_link.dart';
@@ -402,6 +403,12 @@ class TransferEngine {
           );
         }
 
+        final path =
+            await AndroidBridge.publishDownload(
+              partialFile.path,
+              currentName,
+            ) ??
+            partialFile.path;
         saved.add(
           HistoryEntry(
             fileName: currentName,
@@ -409,7 +416,7 @@ class TransferEngine {
             peerName: offer.peerName,
             direction: TransferDirection.received,
             at: DateTime.now(),
-            savedPath: partialFile.path,
+            savedPath: path,
           ),
         );
         partialFile = null;

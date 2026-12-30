@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math';
 
 import 'package:bonsoir/bonsoir.dart' as bonsoir;
 
@@ -20,12 +22,19 @@ import 'discovery.dart';
 class BonsoirDiscovery implements NearbyDiscovery {
   BonsoirDiscovery({required this.ownDeviceName});
 
-  /// Used to filter ourselves out of the browse results.
+  /// Marks our own advertisement. Names are not unique: two phones of the
+  /// same model must still see each other.
+  final String _instanceId = List.generate(
+    12,
+    (_) => Random().nextInt(16).toRadixString(16),
+  ).join();
+
+  /// Filters out ourselves for peers too old to send an id.
   String ownDeviceName;
 
   final StreamController<List<NearbyDevice>> _devices =
       StreamController.broadcast();
-  final Map<String, NearbyDevice> _found = {};
+  final Map<String, NearbyDevice> _found = {}; // by service name
 
   bonsoir.BonsoirDiscovery? _discovery;
   StreamSubscription<bonsoir.BonsoirDiscoveryEvent>? _discoverySub;
@@ -35,7 +44,7 @@ class BonsoirDiscovery implements NearbyDiscovery {
   Stream<List<NearbyDevice>> get devices => _devices.stream;
 
   void _emit() {
-    final list = _found.values.where((d) => d.name != ownDeviceName).toList()
+    final list = _found.values.toSet().toList()
       ..sort((a, b) => a.name.compareTo(b.name));
     if (!_devices.isClosed) _devices.add(list);
   }
@@ -53,20 +62,34 @@ class BonsoirDiscovery implements NearbyDiscovery {
           discovery.serviceResolver.resolveService(service);
         case bonsoir.BonsoirDiscoveryServiceResolvedEvent(:final service) ||
             bonsoir.BonsoirDiscoveryServiceUpdatedEvent(:final service):
-          final host = service.hostAddress ?? service.hostname;
+          final id = service.attributes['id'];
+          final name = service.attributes['name'] ?? service.name;
+          if (id == null ? name == ownDeviceName : id == _instanceId) break;
+          // Our LAN server is IPv4; Android may list IPv6 addresses first.
+          final host =
+              service.hostAddresses
+                  .where(
+                    (a) =>
+                        InternetAddress.tryParse(a)?.type ==
+                        InternetAddressType.IPv4,
+                  )
+                  .firstOrNull ??
+              service.hostAddress ??
+              service.hostname;
           if (host != null && host.isNotEmpty) {
             final device = NearbyDevice(
-              name: service.attributes['name'] ?? service.name,
+              name: name,
               host: host,
               port: service.port,
               platform: service.attributes['platform'] ?? '',
             );
-            _found[device.id] = device;
+            _found[service.name] = device;
             _emit();
           }
         case bonsoir.BonsoirDiscoveryServiceLostEvent(:final service):
           _found.removeWhere(
-            (_, d) => d.name == (service.attributes['name'] ?? service.name),
+            (key, d) =>
+                key == service.name || d.name == service.attributes['name'],
           );
           _emit();
         default:
@@ -88,7 +111,7 @@ class BonsoirDiscovery implements NearbyDiscovery {
       name: deviceName,
       type: PhyleConfig.serviceType,
       port: port,
-      attributes: {'name': deviceName, 'platform': platform},
+      attributes: {'name': deviceName, 'platform': platform, 'id': _instanceId},
     );
     final broadcast = bonsoir.BonsoirBroadcast(service: service);
     _broadcast = broadcast;

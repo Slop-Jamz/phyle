@@ -14,6 +14,7 @@ class MqttSocket {
   final Completer<void> _subscribed = Completer();
   final StreamController<Uint8List> _incoming = StreamController();
   Timer? _ping;
+  DateTime _lastHeard = DateTime.now();
 
   /// Payloads published to the subscribed topic. Closes with the connection.
   Stream<Uint8List> get incoming => _incoming.stream;
@@ -48,7 +49,13 @@ class MqttSocket {
       await mqtt._subscribed.future.timeout(timeout);
       mqtt._ping = Timer.periodic(
         const Duration(seconds: _keepAliveSeconds ~/ 2),
-        (_) => mqtt._send(0xC0, const []),
+        (_) {
+          // A phone that slept, or changed network, holds a dead socket that
+          // reports no error. Close it so the owner reconnects.
+          final silence = DateTime.now().difference(mqtt._lastHeard);
+          if (silence.inSeconds > _keepAliveSeconds * 1.5) return mqtt.close();
+          mqtt._send(0xC0, const []);
+        },
       );
       return mqtt;
     } catch (_) {
@@ -102,6 +109,7 @@ class MqttSocket {
   /// MQTT packets need not line up with WebSocket frames.
   void _onData(dynamic data) {
     if (data is! List<int>) return;
+    _lastHeard = DateTime.now();
     _buffer.add(data);
     final bytes = _buffer.takeBytes();
     var offset = 0;

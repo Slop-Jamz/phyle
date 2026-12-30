@@ -1,0 +1,90 @@
+name: Android build
+
+# Builds the APK, then sends files both ways between the installed app (in an
+# emulator) and a desktop build of Phyle. It does not publish anything. The
+# APK here is signed with a throwaway debug key, not the release key.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['lib/**', 'test/**', 'android/**', 'tool/**', 'pubspec.*', '.github/workflows/android-build.yml']
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.50.3
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - name: Install Flutter
+        run: |
+          git clone --depth 1 --branch $FLUTTER_VERSION https://github.com/flutter/flutter.git ~/flutter
+          echo ~/flutter/bin >> $GITHUB_PATH
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --release
+      - run: ls -l build/app/outputs/flutter-apk; unzip -l build/app/outputs/flutter-apk/app-release.apk 'lib/*'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  desktop-peer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ninja-build libgtk-3-dev clang cmake pkg-config liblzma-dev
+      - name: Install Flutter
+        run: |
+          git clone --depth 1 --branch $FLUTTER_VERSION https://github.com/flutter/flutter.git ~/flutter
+          echo ~/flutter/bin >> $GITHUB_PATH
+      - run: flutter create --platforms=linux --project-name phyle .
+      - run: flutter build linux --release -t tool/e2e_peer.dart
+      - run: tar -C build/linux/x64/release -cf peer.tar bundle
+      - uses: actions/upload-artifact@v4
+        with: {name: peer, path: peer.tar, if-no-files-found: error}
+
+  transfer-test:
+    needs: [apk, desktop-peer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {merge-multiple: true}
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -yq xvfb libgtk-3-0 libpulse0
+          B=$ANDROID_HOME/cmdline-tools/latest/bin
+          (yes || true) | $B/sdkmanager --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' > /dev/null
+          echo no | $B/avdmanager create avd -n phone -k 'system-images;android-34;google_apis;x86_64' -d pixel_6
+          nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 0
+          sleep 15
+      - name: Send files both ways
+        run: |
+          tar xf peer.tar
+          python3 tool/e2e_android.py app-release.apk "$PWD/bundle/phyle" e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transfer-test
+          path: |
+            e2e/*.png
+            e2e/*.txt
+            e2e/*.log
