@@ -49,7 +49,7 @@ void main() {
     }
   });
 
-  testWidgets('Copy code puts the code on the clipboard', (t) async {
+  testWidgets('Copy code and Copy link work', (t) async {
     String? copied;
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -71,6 +71,10 @@ void main() {
     expect(find.text('Copied'), findsOneWidget);
     await t.pump(const Duration(seconds: 3));
     expect(find.text('Copy code'), findsOneWidget);
+    await t.tap(find.text('Copy link'));
+    await t.pump();
+    expect(copied, 'https://slop-jamz.github.io/phyle/#ABCD-1234');
+    await t.pump(const Duration(seconds: 3));
   });
 
   testWidgets('the dialog closes if the sender disconnects', (t) async {

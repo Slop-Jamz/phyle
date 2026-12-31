@@ -13,6 +13,14 @@ Two ways to connect, labeled in the app exactly like this:
   like `ABCD-1234`; the sender types it. Free public message
   servers introduce the peers (encrypted), then step aside. No setup.
 
+## Send without the app
+
+People without Phyle can send to someone who has it, from any current
+web browser: scan the QR code on the Receive screen, or open
+**[slop-jamz.github.io/phyle](https://slop-jamz.github.io/phyle/)** and
+type the code. Files still go straight to the receiver. The page is in
+[`docs/`](docs/) and served by GitHub Pages.
+
 ## Download (Windows, 64-bit)
 
 **[Download Phyle for Windows](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-windows-x64.zip)**,

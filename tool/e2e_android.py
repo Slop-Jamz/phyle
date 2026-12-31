@@ -138,6 +138,47 @@ def phone_to_desktop():
     print(f"PASS phone -> desktop: {len(got)} bytes identical")
 
 
+def web_to_phone(browser_name):
+    """Someone without the app: the web page in docs/, in a real browser."""
+    import functools, http.server, threading
+    from playwright.sync_api import sync_playwright
+
+    tap(find(r"^\s*Receive\nTab"))
+    code = re.search(r"[A-Z]{4}-\d{4}", find(r"[A-Z]{4}-\d{4}").text)[0]
+    docs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=docs)
+    handler.log_message = lambda *a: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    big, empty = os.urandom(SIZE), b""
+    names = [f"{browser_name} caf\u00e9.bin", f"{browser_name}-empty.txt"]
+    for name, data in zip(names, (big, empty)):
+        open(f"{OUT}/{name}", "wb").write(data)
+    with sync_playwright() as p:
+        browser = getattr(p, browser_name).launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.on("console", lambda m: print("browser:", m.text))
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}/#{code}")
+            assert page.input_value("#code") == code
+            page.set_input_files("#picker", [f"{OUT}/{n}" for n in names])
+            page.click("#send")
+            accept = find(r"^\s*Accept\s*$", 60)
+            shot(f"web-{browser_name}-offer")
+            started = time.time()
+            tap(accept)
+            page.wait_for_selector("text=Sent 2 files", timeout=120000)
+            print(f"{browser_name}: {time.time() - started:.1f}s")
+            find(r"Received 2 files", 30)
+        finally:
+            page.screenshot(path=f"{OUT}/web-{browser_name}.png")
+            browser.close()
+    for name, data in zip(names, (big, empty)):
+        adb("pull", f"/sdcard/Download/Phyle/{name}", f"{OUT}/pulled")
+        assert sha(open(f"{OUT}/pulled", "rb").read()) == sha(data), f"{name} differs"
+    print(f"PASS {browser_name} -> phone: {names} identical")
+
+
 adb("install", "-r", APK)
 adb("logcat", "-c")
 adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
@@ -145,13 +186,19 @@ failed = False
 try:
     find(r"Tap to choose files", 60)
     shot("1-send")
-    for step in (desktop_to_phone, phone_to_desktop):
+    steps = {
+        "web chromium": lambda: web_to_phone("chromium"),
+        "web firefox": lambda: web_to_phone("firefox"),
+        "desktop to phone": desktop_to_phone,
+        "phone to desktop": phone_to_desktop,
+    }
+    for name, step in steps.items():
         try:
             step()
         except Exception as e:
             failed = True
-            print(f"FAIL {step.__name__}: {type(e).__name__}: {e}")
-            shot(f"fail-{step.__name__}")
+            print(f"FAIL {name}: {type(e).__name__}: {e}")
+            shot("fail-" + name.replace(" ", "-"))
 finally:
     for name in ("send", "receive"):
         if os.path.exists(f"{OUT}/peer-{name}.log"):

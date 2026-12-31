@@ -17,6 +17,14 @@ class PhyleConfig {
   /// `flutter build windows --dart-define=PHYLE_RELAY=wss://...`
   static const String ownRelay = String.fromEnvironment('PHYLE_RELAY');
 
+  /// The page that sends files from a web browser (source: docs/). The code
+  /// goes after the #, which browsers never send to the web server.
+  static const String webSender = 'https://slop-jamz.github.io/phyle/';
+
+  /// Null when using an own relay: the page only knows the public brokers.
+  static String? webLink(String code) =>
+      ownRelay.isEmpty ? '$webSender#$code' : null;
+
   /// STUN servers for NAT traversal on the code path. STUN only tells a
   /// peer its own public address; it never sees file data.
   /// NOTE: there is deliberately no TURN server in v1 (see README —

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../config.dart';
 import '../state/phyle_controller.dart';
 import 'widgets.dart';
 
@@ -18,7 +19,7 @@ class ReceiveScreen extends StatefulWidget {
 
 class _ReceiveScreenState extends State<ReceiveScreen> {
   PhyleController get controller => widget.controller;
-  String? _copiedCode;
+  String? _copied;
   Timer? _copiedTimer;
 
   @override
@@ -27,13 +28,13 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     super.dispose();
   }
 
-  Future<void> _copyCode(String code) async {
-    await Clipboard.setData(ClipboardData(text: code));
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
-    setState(() => _copiedCode = code);
+    setState(() => _copied = text);
     _copiedTimer?.cancel();
     _copiedTimer = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _copiedCode = null);
+      if (mounted) setState(() => _copied = null);
     });
   }
 
@@ -77,10 +78,18 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     if (name != null) await controller.setDeviceName(name);
   }
 
+  Widget _copyButton(String label, IconData icon, String text) =>
+      FilledButton.tonalIcon(
+        onPressed: () => _copy(text),
+        icon: Icon(_copied == text ? Icons.check : icon, size: 18),
+        label: Text(_copied == text ? 'Copied' : label),
+      );
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final code = controller.roomCode;
+    final link = code == null ? null : PhyleConfig.webLink(code);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
@@ -132,7 +141,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                 const SizedBox(height: 20),
                 if (code != null) ...[
                   QrImageView(
-                    data: 'phyle:$code',
+                    data: link ?? 'phyle:$code',
                     size: 168,
                     backgroundColor: Colors.white,
                     padding: const EdgeInsets.all(12),
@@ -149,18 +158,23 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _copyCode(code),
-                    icon: Icon(
-                      _copiedCode == code ? Icons.check : Icons.copy_outlined,
-                      size: 18,
-                    ),
-                    label: Text(_copiedCode == code ? 'Copied' : 'Copy code'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      _copyButton('Copy code', Icons.copy_outlined, code),
+                      if (link != null)
+                        _copyButton('Copy link', Icons.link, link),
+                    ],
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Give this code to the sender, '
-                    'on any network.',
+                    link == null
+                        ? 'Give this code to the sender, on any network.'
+                        : 'Give this code to the sender, on any network. '
+                              'No app? They can scan the QR code or open the '
+                              'link to send from a web browser.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
