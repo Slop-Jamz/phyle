@@ -68,7 +68,7 @@ def rounded(size, fill, margin=0.0, corner=0.22):
 
 def tile(size):
     # Small ones need the drawing as large as it gets.
-    return rounded(size, 0.92 if size <= 32 else 0.88 if size <= 64 else 0.84)
+    return rounded(size, 0.88 if size <= 32 else 0.8 if size <= 64 else 0.74)
 
 
 def save(image, path):
@@ -82,14 +82,14 @@ tiles = [tile(s) for s in sizes]
 tiles[-1].save(ROOT / "windows/runner/resources/app_icon.ico", append_images=tiles[:-1],
                sizes=[(s, s) for s in sizes])
 for s in (16, 32, 64, 128, 256, 512, 1024):  # Macs expect a margin
-    save(rounded(s, 0.92 if s <= 32 else 0.84, margin=0.04 if s <= 32 else 0.098),
+    save(rounded(s, 0.86 if s <= 32 else 0.74, margin=0.04 if s <= 32 else 0.098),
          f"macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_{s}.png")
 
 res = "android/app/src/main/res"
 for name, scale in dict(mdpi=1, hdpi=1.5, xhdpi=2, xxhdpi=3, xxxhdpi=4).items():
     save(tile(round(48 * scale)), f"{res}/mipmap-{name}/ic_launcher.png")
     # Android cuts its own shape out of this, from the middle two thirds.
-    layer = square(round(108 * scale), 0.54)
+    layer = square(round(108 * scale), 0.46)
     save(layer, f"{res}/mipmap-{name}/ic_launcher_foreground.png")
 (ROOT / res / "values/ic_launcher_background.xml").write_text(
     '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
@@ -105,5 +105,5 @@ adaptive.write_text(
 
 save(tile(256), "assets/icon.png")  # in the app
 save(tile(112), "docs/icon.png")  # on the web page
-save(square(180, 0.84), "docs/icon-home.png")  # iPhone home screen, which rounds it
+save(square(180, 0.72), "docs/icon-home.png")  # iPhone home screen, which rounds it
 print("background", ABOVE, BELOW, "drawing", (LEFT, TOP, RIGHT, BOTTOM))
