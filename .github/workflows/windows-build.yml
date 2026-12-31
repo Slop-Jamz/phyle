@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['lib/**', 'test/**', 'windows/**', 'pubspec.*', '.github/workflows/windows-build.yml']
+    paths: ['lib/**', 'test/**', 'windows/**', 'tool/mdns_check.*', 'pubspec.*', '.github/workflows/windows-build.yml']
 
 permissions:
   contents: read
@@ -28,6 +28,11 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze
       - run: flutter test
+      - name: Look up a real browser's hidden address
+        timeout-minutes: 4
+        run: |
+          pip install -q playwright
+          python tool/mdns_check.py
       - run: flutter build windows --release
       - name: Package
         shell: pwsh

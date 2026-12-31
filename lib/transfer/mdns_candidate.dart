@@ -62,6 +62,7 @@ Future<String?> askMdns(
   final query = _query(name);
   final result = Completer<String?>();
   final sockets = <RawDatagramSocket>[];
+  final senders = <RawDatagramSocket>[];
   Timer? repeat;
   void listen(RawDatagramSocket socket) {
     sockets.add(socket);
@@ -83,6 +84,8 @@ Future<String?> askMdns(
         5353,
         reusePort: !Platform.isWindows, // Windows shares it without
       );
+      // Never send from this one: Dart closes a socket whose send fails, and
+      // one adapter refusing would then lose the answers from all of them.
       listen(shared);
       for (final interface in interfaces) {
         try {
@@ -98,6 +101,7 @@ Future<String?> askMdns(
       try {
         final socket = await RawDatagramSocket.bind(own, 0);
         listen(socket);
+        senders.add(socket);
         socket.setRawOption(
           RawSocketOption(
             RawSocketOption.levelIPv4,
@@ -110,7 +114,7 @@ Future<String?> askMdns(
       }
     }
     void ask() {
-      for (final socket in sockets) {
+      for (final socket in senders) {
         try {
           socket.send(query, group, 5353);
         } catch (_) {}
