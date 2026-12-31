@@ -3,6 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+/// Whether [candidate] names its address instead of giving it.
+bool isHiddenCandidate(String candidate) {
+  final parts = candidate.split(' ');
+  return parts.length > 5 && parts[4].toLowerCase().endsWith('.local');
+}
+
 /// Web browsers hide their local address behind a random mDNS name such as
 /// `1b2c...-....local`, which native WebRTC cannot look up. On the same
 /// Wi-Fi that leaves only the browser able to start the connection, and a

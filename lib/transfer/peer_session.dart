@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../config.dart';
 import '../signaling/signaling_channel.dart';
 import 'mdns_candidate.dart';
+import 'neighbors.dart';
 import 'transfer_link.dart';
 
 /// One WebRTC peer connection with a single ordered data channel.
@@ -26,6 +27,8 @@ class PeerSession implements TransferLink {
   final Completer<RTCDataChannel> _channelReady = Completer();
   final List<RTCIceCandidate> _pendingCandidates = [];
   bool _remoteDescriptionSet = false;
+  final Set<String> _guessed = {};
+  bool _toldFindings = false;
   bool _closed = false;
 
   RTCDataChannel? _channel;
@@ -84,26 +87,69 @@ class PeerSession implements TransferLink {
             _remoteDescriptionSet = true;
             await _flushCandidates();
           case 'ice':
-            final line = await resolveMdnsCandidate(
-              message['candidate'] as String? ?? '',
-            );
-            if (line == null || _closed) return;
-            final candidate = RTCIceCandidate(
-              line,
-              message['sdpMid'] as String?,
-              (message['sdpMLineIndex'] as num?)?.toInt(),
-            );
-            if (_remoteDescriptionSet) {
-              await _pc.addCandidate(candidate);
-            } else {
-              _pendingCandidates.add(candidate);
+            final line = message['candidate'] as String? ?? '';
+            if (!isHiddenCandidate(line)) {
+              await _addCandidate(line, message);
+              return;
             }
+            final tries = _tryNeighbors(line, message);
+            final resolved = await resolveMdnsCandidate(line);
+            if (resolved != null) await _addCandidate(resolved, message);
+            await tries;
+            _tellFindings(resolved != null);
         }
       } catch (_) {
         // A single bad candidate must not kill the session; ICE has
         // other candidates to try.
       }
     }, onError: (_) {});
+  }
+
+  Future<void> _addCandidate(String line, Map<String, dynamic> message) async {
+    if (_closed) return;
+    final candidate = RTCIceCandidate(
+      line,
+      message['sdpMid'] as String?,
+      (message['sdpMLineIndex'] as num?)?.toInt(),
+    );
+    if (_remoteDescriptionSet) {
+      await _pc.addCandidate(candidate);
+    } else {
+      _pendingCandidates.add(candidate);
+    }
+  }
+
+  /// The browser hid its address but not its port, and some phones never
+  /// answer when asked for the address. Try that port on the devices we have
+  /// just heard from. Only the real one can complete the encrypted handshake.
+  Future<void> _tryNeighbors(String line, Map<String, dynamic> message) async {
+    final parts = line.split(' ');
+    if (parts[2].toLowerCase() != 'udp') return;
+    // The phone appears once it has our address and tries to reach us.
+    for (final wait in const [0, 300, 500, 700, 1000, 1500, 2000]) {
+      await Future<void>.delayed(Duration(milliseconds: wait));
+      if (_closed || _channelReady.isCompleted) return;
+      for (final address in await localNeighbors()) {
+        if (!_guessed.add('$address ${parts[5]}')) continue;
+        try {
+          await _addCandidate(([...parts]..[4] = address).join(' '), message);
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Lets the web page say what went wrong. Counts only, no addresses.
+  void _tellFindings(bool resolved) {
+    if (_toldFindings || _closed || _channelReady.isCompleted) return;
+    _toldFindings = true;
+    final tried = _guessed.map((guess) => guess.split(' ').first).toSet();
+    _signaling.send({
+      't': 'findings',
+      'text':
+          'Phyle ${PhyleConfig.version}, '
+          'address ${resolved ? 'found' : 'not found'}, '
+          '${tried.length} nearby tried',
+    });
   }
 
   Future<void> _flushCandidates() async {

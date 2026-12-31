@@ -1,7 +1,7 @@
 name: phyle
 description: "Phyle — peer-to-peer file transfer. Room-code pairing, direct WebRTC transfer, no account, files never touch a server."
 publish_to: 'none'
-version: 0.3.1+5
+version: 0.3.2+6
 
 environment:
   sdk: ^3.14.3
@@ -30,6 +30,8 @@ dependencies:
   # QR code for the receive code.
   qr_flutter: ^4.1.0
   cryptography: ^2.9.0
+  # Calls the Windows function that lists devices on the local network.
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:

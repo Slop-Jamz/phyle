@@ -1,6 +1,7 @@
 #!/bin/bash
 # A web browser on the same network as a desktop Phyle whose firewall blocks
-# incoming connections, as Windows does. Usage: <peer executable> [chromium|firefox]
+# incoming connections, as Windows does. Usage: <peer executable> [chromium|firefox] [silent]
+# silent: the browser never answers when asked for its address.
 set -e
 peer=$1; dir=$(mktemp -d); code="TEST-$((RANDOM % 9000 + 1000))"
 if ! ip netns list | grep -q phone; then
@@ -28,6 +29,7 @@ if ! ip netns list | grep -q phone; then
   sudo iptables -I OUTPUT ! -o home0 -p udp -m multiport ! --dports 53,19302 -j DROP
   sudo iptables -I OUTPUT -o lo -j ACCEPT
 fi
+[ "${3:-}" != silent ] || sudo iptables -I INPUT -i home0 -p udp --sport 5353 -j DROP
 head -c 20000000 /dev/urandom > "$dir/photo.jpg"; mkdir "$dir/in"
 PEER_MODE=receive PEER_CODE=$code PEER_PATH="$dir/in" LIBGL_ALWAYS_SOFTWARE=1 timeout 200 xvfb-run -a "$peer" > "$dir/log" 2>&1 & pid=$!
 sleep 6
@@ -37,7 +39,7 @@ sleep 3 # the peer finishes writing its log
 sudo iptables -L INPUT -v -n | grep home0
 grep '^peer:' "$dir/log" | cut -c1-300 || true
 if [ $ok = 1 ] && cmp "$dir/photo.jpg" "$dir/in/photo.jpg"; then
-  echo "PASS browser -> firewalled desktop on the same network"
+  echo "PASS ${2:-chromium} ${3:-} -> firewalled desktop on the same network"
 else
-  echo "FAIL browser -> firewalled desktop on the same network"; exit 1
+  echo "FAIL ${2:-chromium} ${3:-} -> firewalled desktop on the same network"; exit 1
 fi

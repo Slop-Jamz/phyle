@@ -155,7 +155,15 @@ def web_to_phone(browser_name):
     for name, data in zip(names, (big, empty)):
         open(f"{OUT}/{name}", "wb").write(data)
     with sync_playwright() as p:
-        browser = getattr(p, browser_name).launch()
+        # The emulator has a private network of its own, which mDNS cannot
+        # cross. e2e_browser_lan.py covers browsers that hide their address.
+        shown = os.environ.get("BROWSER_ADDRESS", "shown") == "shown"
+        options = {}
+        if shown and browser_name == "chromium":
+            options["args"] = ["--disable-features=WebRtcHideLocalIpsWithMdns"]
+        elif shown:
+            options["firefox_user_prefs"] = {"media.peerconnection.ice.obfuscate_host_addresses": False}
+        browser = getattr(p, browser_name).launch(**options)
         page = browser.new_page(viewport={"width": 390, "height": 844})
         page.on("console", lambda m: print("browser:", m.text))
         try:
@@ -170,6 +178,10 @@ def web_to_phone(browser_name):
             page.wait_for_selector("text=Sent 2 files", timeout=120000)
             print(f"{browser_name}: {time.time() - started:.1f}s")
             find(r"Received 2 files", 30)
+        except Exception:
+            page.wait_for_timeout(15000)  # let the page give up and say why
+            print("page says:", page.text_content("#detail"))
+            raise
         finally:
             page.screenshot(path=f"{OUT}/web-{browser_name}.png")
             browser.close()
@@ -179,12 +191,34 @@ def web_to_phone(browser_name):
     print(f"PASS {browser_name} -> phone: {names} identical")
 
 
+def screen_starts():
+    # Every start of the app's screen logs this once.
+    return adb("logcat", "-d", check=False).count("Using the Impeller rendering backend")
+
+
+def settle():
+    """A new emulator drops its mobile network, and reloads a just installed
+    app's screen, while it finishes starting. Wait for 30 quiet seconds."""
+    seen, quiet, end = screen_starts(), time.time(), time.time() + 150
+    while time.time() - quiet < 30:
+        if time.time() > end:
+            raise RuntimeError("the app's screen keeps reloading")
+        time.sleep(3)
+        if (now := screen_starts()) != seen:
+            seen, quiet = now, time.time()
+    print("settled after", seen, "screen start(s)")
+    return seen
+
+
+adb("shell", "svc", "data", "disable")  # Wi-Fi only
 adb("install", "-r", APK)
+adb("logcat", "-G", "16M")
 adb("logcat", "-c")
 adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
 failed = False
 try:
     find(r"Tap to choose files", 60)
+    starts = settle()
     shot("1-send")
     steps = {
         "web chromium": lambda: web_to_phone("chromium"),
@@ -199,6 +233,9 @@ try:
             failed = True
             print(f"FAIL {name}: {type(e).__name__}: {e}")
             shot("fail-" + name.replace(" ", "-"))
+    if screen_starts() != starts:
+        failed = True
+        print("FAIL the app's screen reloaded during the transfers")
 finally:
     for name in ("send", "receive"):
         if os.path.exists(f"{OUT}/peer-{name}.log"):
