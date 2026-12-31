@@ -6,31 +6,44 @@ jobs:
   open:
     strategy:
       fail-fast: false
-      matrix: {n: [1, 2, 3]}
-    runs-on: macos-15-intel
+      matrix:
+        os: [macos-15-intel, macos-latest]
+        n: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
     continue-on-error: true
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: Phyle-mac, run-id: 53052887200, github-token: '${{ github.token }}'}
-      - run: |
-          mkdir app; ditto -x -k Phyle-macos.zip app
-          running() { pgrep -f app/Phyle.app/Contents/MacOS/Phyle; }
-          for try in 1 2 3 4 5 6; do
-            start=$(date '+%Y-%m-%d %H:%M:%S')
-            open -n app/Phyle.app; sleep 3; gone=
-            for i in $(seq 17); do running > /dev/null || { gone=$i; break; }; sleep 1; done
-            if [ -n "$gone" ]; then
-              echo "RESULT $try CLOSED after about $((gone + 2)) s"
-              sleep 8
-              log show --start "$start" --style compact --predicate 'process != "log" AND process != "sandboxd" AND process != "tccd" AND (process == "Phyle" OR eventMessage CONTAINS[c] "phyle")' 2>/dev/null | cut -c1-330 > all.txt
-              echo "--- why"; grep -iE 'exit|terminat|kill|quit|close|crash|signal|abort|jetsam|assert.*invalid|didClose|last window|refus|denied' all.txt | tail -60
-              echo "--- last lines of Phyle itself"; grep ' Phyle\[' all.txt | tail -40
-              ls -t ~/Library/Logs/DiagnosticReports | head -5
-            else
-              echo "RESULT $try stayed open"
-            fi
-            pkill -f app/Phyle.app/Contents/MacOS/Phyle; sleep 2
-            rm -rf ~/Library/Containers/app.phyle 2>/dev/null; defaults delete app.phyle 2>/dev/null
-            [ -d ~/Library/Containers/app.phyle/Data ] && echo "(its folder could not be removed)"
+        with: {name: Phyle-mac, run-id: 53052887200, path: new, github-token: '${{ github.token }}'}
+      - shell: bash {0}
+        run: |
+          mkdir a21 a20
+          ditto -x -k new/Phyle-macos.zip a21
+          ditto -x -k "$(ls download/*mac*.zip | head -1)" a20
+          for v in a20 a21; do echo "INFO $v $(defaults read "$PWD/$v/Phyle.app/Contents/Info" CFBundleShortVersionString)"; done
+          alive() { ps -axo command= | grep -F "$1" | grep -vq grep; }
+          check() { # name, app, program inside
+            open -n "$2"; sleep 4
+            for i in $(seq 14); do alive "$3" || { echo "RESULT $1 CLOSED after about $((i + 3)) s"; sleep 6; return; }; sleep 1; done
+            echo "RESULT $1 stayed open"; pkill -f "$3"; sleep 2
+          }
+          for try in 1 2 3 4; do
+            check "TextEdit" /System/Applications/TextEdit.app TextEdit.app/Contents/MacOS/TextEdit
+            check "Phyle-2.0" a20/Phyle.app a20/Phyle.app/Contents/MacOS/Phyle
+            check "Phyle-2.1" a21/Phyle.app a21/Phyle.app/Contents/MacOS/Phyle
+          done
+          sleep 20
+          echo "INFO kernel: crashed programs"
+          log show --last 12m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS "Corpse allowed"' 2>/dev/null | grep -o '[^ ]*\[[0-9]*\] Corpse' | sort | uniq -c
+          for d in ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports; do sudo find $d -name '*.ips' -mmin -20; done | while read -r f; do
+            echo "REPORT $f"
+            sudo cat "$f" | python3 -c '
+          import json,sys
+          sys.stdin.readline(); d=json.loads(sys.stdin.read())
+          print(d.get("procName"), d.get("exception"), d.get("termination"), d.get("asi"))
+          im=d.get("usedImages",[])
+          t=d["threads"][d.get("faultingThread",0)]
+          print("thread", t.get("name"), t.get("queue"))
+          for f in t["frames"][:22]: print("   ", im[f["imageIndex"]].get("name"), f.get("symbol"), f.get("imageOffset"))'
           done; true
