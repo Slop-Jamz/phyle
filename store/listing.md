@@ -54,4 +54,7 @@ Good to know: both devices have to be online with Phyle open while files are mov
 
 - `icon-512.png`: app icon
 - `feature-1024x500.png`: feature graphic
-- `screenshots/`: phone screenshots, 1080 × 1920
+- `phone/`: phone screenshots, 1080 × 1920
+- `tablet-7/`: 7-inch tablet screenshots, 1080 × 1920
+- `tablet-10/`: 10-inch tablet screenshots, 1920 × 1080
+- `chromebook/`: Chromebook or desktop screenshots, 1920 × 1080
