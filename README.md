@@ -41,13 +41,23 @@ The app is not code-signed, so SmartScreen may warn you: choose
 **More info > Run anyway**. Allow **Private** networks when Windows
 Firewall asks.
 
+## Download (Mac, macOS 12 or newer)
+
+**[Download Phyle for Mac](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-mac.zip)**
+(Apple chip and Intel), open the zip, and move `Phyle` to Applications.
+
+The app is not checked by Apple, so macOS blocks it the first time. Try to
+open it once, then go to **System Settings > Privacy & Security**, scroll
+down, and click **Open Anyway**. Click **Allow** when it asks to find
+devices on local networks. Received files go to **Downloads/Phyle**.
+
 ## Download (Android 10 or newer)
 
 **[Download Phyle for Android](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-android.apk)**
 on your phone and open it. Android will ask you to allow installs from
 your browser. Received files go to **Downloads/Phyle**.
 
-Android and Windows send to each other, nearby or with a code.
+Android, Windows and Mac send to each other, nearby or with a code.
 
 ## Build from source (Windows)
 
