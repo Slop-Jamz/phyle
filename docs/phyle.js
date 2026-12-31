@@ -557,9 +557,14 @@ const TYPES = {
 
 /** Returns the received files; text has a `text` property instead of data. */
 async function receiveAll(peer, decide, onProgress) {
-  const offer = await peer.reply(30000);
+  const listed = [];
+  let offer = await peer.reply(30000);
+  while (offer.t === 'offer-part' && listed.length < 500000) {
+    listed.push(...offer.files);
+    offer = await peer.reply(30000);
+  }
   if (offer.t !== 'offer' || !Array.isArray(offer.files)) throw new Error('no offer');
-  const items = offer.files.map((f) => ({
+  const items = [...listed, ...offer.files].map((f) => ({
     name: String(f.name || 'file').split(/[/\\\\]/).pop() || 'file',
     size: Math.max(0, Number(f.size) || 0),
     isText: f.text === true && f.size <= MAX_TEXT,

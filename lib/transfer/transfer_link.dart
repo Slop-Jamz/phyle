@@ -15,6 +15,9 @@ abstract class TransferLink {
 
   Future<void> sendText(String text);
 
+  /// The certificate fingerprints of this connection's two ends, if known.
+  ({String ours, String theirs})? get fingerprints;
+
   /// The largest piece of file data the other side takes in one message.
   int get maxMessageSize;
 

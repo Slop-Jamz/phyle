@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../android_bridge.dart';
 import '../config.dart';
+import '../file_groups.dart';
 import '../discovery/bonsoir_discovery.dart';
 import '../discovery/discovery.dart';
 import '../models.dart';
@@ -15,8 +16,10 @@ import '../signaling/lan_signaling.dart';
 import '../signaling/relay_signaling.dart';
 import '../signaling/signaling_channel.dart';
 import '../sounds.dart';
+import '../transfer/identity.dart';
 import '../transfer/peer_session.dart';
 import '../transfer/transfer_engine.dart';
+import '../windows_bridge.dart';
 import 'settings.dart';
 
 enum SessionPhase {
@@ -35,6 +38,18 @@ enum SessionPhase {
 /// tab) starts BOTH paths at once — a room code on the relay and a LAN
 /// advertisement for Nearby. Whichever peer connects first wins; the
 /// other path is torn down for that session.
+/// What Phyle was opened for: files or text from another app, or a button on
+/// a widget.
+class Handed {
+  const Handed({this.paths = const [], this.text, this.open});
+
+  /// "send", "paste" or "receive".
+  final String? open;
+
+  final List<String> paths;
+  final String? text;
+}
+
 class PhyleController extends ChangeNotifier {
   PhyleController() {
     _discovery = BonsoirDiscovery(ownDeviceName: deviceName);
@@ -51,6 +66,11 @@ class PhyleController extends ChangeNotifier {
   List<NearbyDevice> nearbyDevices = [];
   List<HistoryEntry> history = [];
   Settings settings = const Settings();
+
+  /// Things to send from File Explorer or Android's Share menu.
+  final StreamController<Handed> handed = StreamController();
+
+  DeviceIdentity? _identity;
 
   /// Where the offered files go, when that is not the usual folder.
   SaveLocation? offerLocation;
@@ -105,6 +125,17 @@ class PhyleController extends ChangeNotifier {
     history = HistoryEntry.decodeList(prefs.getString('history'));
     settings = Settings.decode(prefs.getString('settings'));
     notifyListeners();
+    unawaited(_connectToSystem());
+    try {
+      var seed = prefs.getString('identity');
+      if (seed == null) {
+        seed = await DeviceIdentity.newSeed();
+        await prefs.setString('identity', seed);
+      }
+      _identity = await DeviceIdentity.fromSeed(seed);
+    } catch (_) {
+      // Sending still works; the other device just has to ask.
+    }
     // Browsing is cheap and makes Nearby feel instant on the Send tab.
     try {
       await _discovery.startBrowsing();
@@ -112,6 +143,32 @@ class PhyleController extends ChangeNotifier {
       // mDNS unavailable (permission denied, odd network): Nearby just
       // stays empty; the code path is unaffected.
     }
+  }
+
+  Future<void> _connectToSystem() async {
+    // Again at every start: the app may have been moved.
+    if (settings.launchAtLogin) await WindowsBridge.setLaunchAtLogin(true);
+    if (settings.explorerMenu) await WindowsBridge.setExplorerMenu(true);
+    await WindowsBridge.listenForFiles(
+      (paths) => handed.add(Handed(paths: paths)),
+    );
+    if (Platform.isWindows) {
+      // Started hidden, the Receive screen may never be drawn.
+      Timer(const Duration(seconds: 3), () {
+        if (!isReceiving && phase == SessionPhase.idle) {
+          unawaited(startReceiving());
+        }
+      });
+    }
+    await AndroidBridge.listenForShared(
+      (shared) => handed.add(
+        Handed(
+          paths: (shared['paths'] as List?)?.cast<String>() ?? const [],
+          text: shared['text'] as String?,
+          open: shared['open'] as String?,
+        ),
+      ),
+    );
   }
 
   Future<void> setDeviceName(String name) async {
@@ -123,10 +180,35 @@ class PhyleController extends ChangeNotifier {
   }
 
   Future<void> updateSettings(Settings changed) async {
+    final before = settings;
     settings = changed;
     notifyListeners();
+    if (changed.launchAtLogin != before.launchAtLogin) {
+      unawaited(WindowsBridge.setLaunchAtLogin(changed.launchAtLogin));
+    }
+    if (changed.explorerMenu != before.explorerMenu) {
+      unawaited(WindowsBridge.setExplorerMenu(changed.explorerMenu));
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('settings', changed.encode());
+  }
+
+  /// Accepts what is offered now, and everything this device sends later.
+  void alwaysAccept(IncomingOffer offer) {
+    final key = offer.deviceKey;
+    if (key == null) return;
+    unawaited(
+      updateSettings(
+        settings.copyWith(
+          autoAccept: true,
+          trusted: [
+            for (final d in settings.trusted)
+              if (d.key != key) d,
+            TrustedDevice(key: key, name: offer.peerName),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Another folder for the files being offered, just this once.
@@ -147,7 +229,23 @@ class PhyleController extends ChangeNotifier {
     await prefs.setString('history', HistoryEntry.encodeList(history));
   }
 
-  void _addHistory(List<HistoryEntry> entries) {
+  void _addHistory(List<HistoryEntry> files) {
+    // A folder is one entry, however many files it holds.
+    final entries = [
+      ...files.where((f) => f.folder == null),
+      for (final group in groupFiles(
+        files
+            .where((f) => f.folder != null)
+            .map((f) => OfferedFile(name: '', size: f.size, path: f.folder)),
+      ))
+        HistoryEntry(
+          fileName: group.label,
+          size: group.size,
+          peerName: files.first.peerName,
+          direction: files.first.direction,
+          at: files.first.at,
+        ),
+    ];
     history = [...entries.reversed, ...history].take(200).toList();
     notifyListeners();
     unawaited(_saveHistory());
@@ -253,8 +351,10 @@ class PhyleController extends ChangeNotifier {
       final saved = await TransferEngine.receiveFiles(
         session: session,
         decide: (offer) {
+          if (settings.trusts(offer.deviceKey)) return Future.value(true);
           pendingOffer = offer;
           _play(Sound.request);
+          unawaited(WindowsBridge.attention());
           _offerDecision = Completer<bool>();
           notifyListeners();
           return _offerDecision!.future;
@@ -280,7 +380,14 @@ class PhyleController extends ChangeNotifier {
           ? 'Transfer declined.'
           : 'Received ${describeItems(saved.length - texts.length, texts.length)}.'
                 '${fellBack && saved.length > texts.length ? ' Saved in $defaultSaveLabel, because $wanted could not be used.' : ''}';
-      if (saved.isNotEmpty) _play(Sound.done);
+      if (saved.isNotEmpty) {
+        _play(Sound.done);
+        unawaited(
+          texts.isEmpty
+              ? WindowsBridge.notify(statusMessage!)
+              : WindowsBridge.attention(),
+        );
+      }
     } catch (e) {
       phase = SessionPhase.error;
       errorMessage = _friendlyError(e);
@@ -413,6 +520,7 @@ class PhyleController extends ChangeNotifier {
         },
         isCancelled: () => _cancelRequested,
         limit: () => settings.sendLimit.bytesPerSecond,
+        identity: _identity,
       );
       _addHistory(
         files
@@ -420,6 +528,7 @@ class PhyleController extends ChangeNotifier {
               (f) => HistoryEntry(
                 fileName: f.isText ? 'Text' : f.name,
                 size: f.size,
+                folder: topFolder(f.folderPath),
                 peerName: peerName,
                 direction: TransferDirection.sent,
                 at: DateTime.now(),
@@ -472,6 +581,7 @@ class PhyleController extends ChangeNotifier {
   @override
   void dispose() {
     unawaited(_nearbySub.cancel());
+    unawaited(handed.close());
     unawaited(_shareHost?.close());
     unawaited(stopReceiving());
     unawaited(_discovery.dispose());

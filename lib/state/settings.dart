@@ -48,12 +48,24 @@ class SpeedLimit {
       : const SpeedLimit();
 }
 
+/// A device whose files are accepted without asking.
+class TrustedDevice {
+  const TrustedDevice({required this.key, required this.name});
+
+  final String key; // proves who it is; see DeviceIdentity
+  final String name; // only for showing
+}
+
 class Settings {
   const Settings({
     this.saveLocation,
     this.sounds = true,
     this.sendLimit = const SpeedLimit(),
     this.receiveLimit = const SpeedLimit(),
+    this.autoAccept = true,
+    this.trusted = const [],
+    this.launchAtLogin = false,
+    this.explorerMenu = false,
   });
 
   /// Null for the usual Downloads/Phyle.
@@ -62,16 +74,35 @@ class Settings {
   final SpeedLimit sendLimit;
   final SpeedLimit receiveLimit;
 
+  /// Pauses [trusted] without forgetting it.
+  final bool autoAccept;
+  final List<TrustedDevice> trusted;
+
+  // Windows only.
+  final bool launchAtLogin;
+  final bool explorerMenu;
+
+  bool trusts(String? key) =>
+      key != null && autoAccept && trusted.any((d) => d.key == key);
+
   Settings copyWith({
     SaveLocation? Function()? saveLocation,
     bool? sounds,
     SpeedLimit? sendLimit,
     SpeedLimit? receiveLimit,
+    bool? autoAccept,
+    List<TrustedDevice>? trusted,
+    bool? launchAtLogin,
+    bool? explorerMenu,
   }) => Settings(
     saveLocation: saveLocation == null ? this.saveLocation : saveLocation(),
     sounds: sounds ?? this.sounds,
     sendLimit: sendLimit ?? this.sendLimit,
     receiveLimit: receiveLimit ?? this.receiveLimit,
+    autoAccept: autoAccept ?? this.autoAccept,
+    trusted: trusted ?? this.trusted,
+    launchAtLogin: launchAtLogin ?? this.launchAtLogin,
+    explorerMenu: explorerMenu ?? this.explorerMenu,
   );
 
   String encode() => jsonEncode({
@@ -79,6 +110,12 @@ class Settings {
     'sounds': sounds,
     'sendLimit': sendLimit.toJson(),
     'receiveLimit': receiveLimit.toJson(),
+    'autoAccept': autoAccept,
+    'trusted': [
+      for (final d in trusted) {'key': d.key, 'name': d.name},
+    ],
+    'launchAtLogin': launchAtLogin,
+    'explorerMenu': explorerMenu,
   });
 
   /// Damaged or missing settings are the defaults.
@@ -92,6 +129,13 @@ class Settings {
         sounds: json['sounds'] as bool? ?? true,
         sendLimit: SpeedLimit.fromJson(json['sendLimit']),
         receiveLimit: SpeedLimit.fromJson(json['receiveLimit']),
+        autoAccept: json['autoAccept'] as bool? ?? true,
+        trusted: [
+          for (final d in json['trusted'] as List<dynamic>? ?? const [])
+            TrustedDevice(key: d['key'] as String, name: d['name'] as String),
+        ],
+        launchAtLogin: json['launchAtLogin'] as bool? ?? false,
+        explorerMenu: json['explorerMenu'] as bool? ?? false,
       );
     } catch (_) {
       return const Settings();

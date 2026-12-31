@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -9,13 +10,18 @@ const int maxTextBytes = 1024 * 1024;
 /// A file queued to send (a real path on disk; never loaded into memory),
 /// or text typed or pasted into the text box.
 class QueuedFile {
-  const QueuedFile({required this.path, required this.name, required this.size})
-    : textBytes = null;
+  const QueuedFile({
+    required this.path,
+    required this.name,
+    required this.size,
+    this.folderPath,
+  }) : textBytes = null;
 
   QueuedFile._text(Uint8List bytes)
     : path = '',
       name = 'Text.txt',
       size = bytes.length,
+      folderPath = null,
       textBytes = bytes;
 
   factory QueuedFile.text(String text) => QueuedFile._text(utf8.encode(text));
@@ -27,11 +33,19 @@ class QueuedFile {
   final String name;
   final int size;
 
+  /// Where it belongs when it is part of a folder: "Trip/day 1/a.jpg".
+  final String? folderPath;
+
+  OfferedFile get offered =>
+      OfferedFile(name: name, size: size, isText: isText, path: folderPath);
+
+  /// Versions before 0.7 ignore 'path' and save the files without folders.
   /// Versions before 0.4 ignore 'text' and save Text.txt.
   Map<String, dynamic> toWire() => {
     'name': name,
     'size': size,
     if (isText && size <= maxTextBytes) 'text': true,
+    'path': ?folderPath,
   };
 }
 
@@ -41,6 +55,7 @@ class OfferedFile {
     required this.name,
     required this.size,
     this.isText = false,
+    this.path,
   });
 
   factory OfferedFile.fromWire(Map<String, dynamic> json) => OfferedFile(
@@ -49,6 +64,7 @@ class OfferedFile {
     isText:
         json['text'] == true &&
         ((json['size'] as num?)?.toInt() ?? 0) <= maxTextBytes,
+    path: safeFolderPath(json['path']),
   );
 
   final String name;
@@ -56,6 +72,21 @@ class OfferedFile {
 
   /// Text to show, rather than a file to save.
   final bool isText;
+
+  /// "Trip/day 1/a.jpg" for a file in a folder; checked, never leaves it.
+  final String? path;
+}
+
+/// A relative path from a peer with every part made safe, or null when it
+/// does not name a file inside a folder.
+String? safeFolderPath(Object? path) {
+  if (path is! String) return null;
+  final parts = path.split('/');
+  if (parts.length < 2 || parts.length > 40) return null;
+  for (final part in parts) {
+    if (part.isEmpty || part == '.' || part == '..') return null;
+  }
+  return parts.map(safeFileName).join('/');
 }
 
 /// "2 files", "text" or "1 file and text".
@@ -103,6 +134,7 @@ class HistoryEntry {
     required this.at,
     this.savedPath,
     this.text,
+    this.folder,
   });
 
   factory HistoryEntry.fromJson(Map<String, dynamic> json) => HistoryEntry(
@@ -122,6 +154,9 @@ class HistoryEntry {
   final TransferDirection direction;
   final DateTime at;
   final String? savedPath;
+
+  /// The folder it was sent in, until the history groups it.
+  final String? folder;
 
   /// Text that just arrived. Never written to disk with the history.
   final String? text;
@@ -235,6 +270,19 @@ String formatEta(Duration? eta) {
 
 /// Strips any directory components a peer might sneak into a file name.
 String safeFileName(String name) {
-  final base = name.split(RegExp(r'[/\\]')).last.trim();
+  var base = name.split(RegExp(r'[/\\]')).last.trim();
+  if (Platform.isWindows) base = _safeOnWindows(base);
   return base.isEmpty || base == '.' || base == '..' ? 'file' : base;
+}
+
+/// Phones and Macs allow names that Windows does not.
+String _safeOnWindows(String name) {
+  final safe = name
+      .replaceAll(RegExp(r'[<>:"|?*\x00-\x1f]'), '_')
+      .replaceAll(RegExp(r'[. ]+$'), '');
+  final device = RegExp(
+    r'^(con|prn|aux|nul|com\d|lpt\d)(\.|$)',
+    caseSensitive: false,
+  );
+  return device.hasMatch(safe) ? '_$safe' : safe;
 }

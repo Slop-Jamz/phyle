@@ -1,14 +1,18 @@
 package app.phyle
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
@@ -24,12 +28,92 @@ private const val CHOOSE_FOLDER = 7201
 
 class MainActivity : FlutterActivity() {
     private var folderResult: MethodChannel.Result? = null
+    private var channel: MethodChannel? = null
+    private var dartReady = false
+    private val shared = mutableListOf<Map<String, Any?>>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Reopened from the recent apps, the old intent comes along again.
+        val old = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !old) takeShared(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeShared(intent)
+    }
+
+    /** Copies what another app shares: our access to it is only borrowed. */
+    private fun takeShared(intent: Intent) {
+        intent.action?.takeIf { it.startsWith(ACTION_PREFIX) }?.let {
+            shared += mapOf("open" to it.removePrefix(ACTION_PREFIX))
+            passOnShared()
+            return
+        }
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND ->
+                listOfNotNull(intent.getParcelableExtraCompat(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE ->
+                intent.getParcelableListCompat(Intent.EXTRA_STREAM)
+            else -> return
+        }.filter { it.scheme == "content" } // never a path into our own files
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            ?.takeIf { uris.isEmpty() }
+        thread {
+            val folder = File(cacheDir, "shared/${System.nanoTime()}")
+            val paths = uris.mapIndexedNotNull { index, uri ->
+                runCatching {
+                    val name = File(displayName(uri) ?: "file").name.ifEmpty { "file" }
+                    val copy = File(folder, "$index/$name")
+                    copy.parentFile!!.mkdirs()
+                    contentResolver.openInputStream(uri)!!.use { input ->
+                        copy.outputStream().use { input.copyTo(it, 1 shl 20) }
+                    }
+                    copy.path
+                }.getOrNull()
+            }
+            runOnUiThread {
+                if (paths.isNotEmpty() || text != null) {
+                    shared += mapOf("paths" to paths, "text" to text)
+                    passOnShared()
+                }
+            }
+        }
+    }
+
+    private fun passOnShared() {
+        if (!dartReady) return
+        shared.forEach { channel?.invokeMethod("shared", it) }
+        shared.clear()
+    }
+
+    private fun displayName(uri: Uri): String? = contentResolver.query(
+        uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
+    )?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    @Suppress("DEPRECATION")
+    private fun Intent.getParcelableExtraCompat(key: String): Uri? =
+        getParcelableExtra(key) as? Uri
+
+    @Suppress("DEPRECATION")
+    private fun Intent.getParcelableListCompat(key: String): List<Uri> =
+        getParcelableArrayListExtra<Uri>(key).orEmpty().filterNotNull()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.phyle/android")
-            .setMethodCallHandler { call, result ->
+        dartReady = false
+        // Copies made for earlier transfers.
+        val old = File(cacheDir, "shared").listFiles().orEmpty()
+        thread { old.forEach { it.deleteRecursively() } }
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.phyle/android")
+        channel!!.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "ready" -> {
+                        dartReady = true
+                        result.success(null)
+                        passOnShared()
+                    }
                     "deviceName" -> result.success(
                         Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
                             ?.takeIf { it.isNotBlank() } ?: Build.MODEL,
@@ -46,11 +130,12 @@ class MainActivity : FlutterActivity() {
                         val source = File(call.argument<String>("path")!!)
                         val name = call.argument<String>("name")!!
                         val folder = call.argument<String>("folder")
+                        val sub = call.argument<String>("subfolder")
                         // Copying a large file must not freeze the UI.
                         thread {
                             val outcome = runCatching {
-                                if (folder == null) publishDownload(source, name)
-                                else publishTo(Uri.parse(folder), source, name)
+                                if (folder == null) publishDownload(source, name, sub)
+                                else publishTo(Uri.parse(folder), source, name, sub)
                             }
                             runOnUiThread {
                                 outcome.fold(
@@ -72,6 +157,18 @@ class MainActivity : FlutterActivity() {
                             folderResult = null
                             result.error("choose_failed", e.message, null)
                         }
+                    }
+                    "addWidget" -> {
+                        val widget = if (call.arguments == "receive") {
+                            ReceiveWidget::class.java
+                        } else {
+                            AllWidget::class.java
+                        }
+                        // Android asks the user before placing it.
+                        result.success(
+                            AppWidgetManager.getInstance(this)
+                                .requestPinAppWidget(ComponentName(this, widget), null, null),
+                        )
                     }
                     "playSound" -> {
                         playSound(call.arguments as String)
@@ -130,13 +227,41 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** The folder called [name] in [parent], made if needed. */
+    private fun folderIn(tree: Uri, parent: Uri, name: String): Uri {
+        contentResolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(
+                tree, DocumentsContract.getDocumentId(parent),
+            ),
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+            ),
+            null, null, null,
+        )?.use {
+            while (it.moveToNext()) {
+                if (it.getString(1) == name &&
+                    it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR
+                ) {
+                    return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
+                }
+            }
+        }
+        return DocumentsContract.createDocument(
+            contentResolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name,
+        ) ?: throw IOException("Could not create $name in the chosen folder")
+    }
+
     /** Moves [source] into a folder the user chose. */
-    private fun publishTo(tree: Uri, source: File, name: String): String {
+    private fun publishTo(tree: Uri, source: File, name: String, sub: String?): String {
         val type = MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(File(name).extension.lowercase())
-        val parent = DocumentsContract.buildDocumentUriUsingTree(
-            tree, DocumentsContract.getTreeDocumentId(tree),
-        )
+        val parent = sub.orEmpty().split('/').filter { it.isNotEmpty() }.fold(
+            DocumentsContract.buildDocumentUriUsingTree(
+                tree, DocumentsContract.getTreeDocumentId(tree),
+            ),
+        ) { at, part -> folderIn(tree, at, part) }
         val file = DocumentsContract.createDocument(
             contentResolver, parent, type ?: "application/octet-stream", name,
         ) ?: throw IOException("Could not create the file in the chosen folder")
@@ -153,11 +278,12 @@ class MainActivity : FlutterActivity() {
         val saved = contentResolver.query(
             file, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null,
         )?.use { if (it.moveToFirst()) it.getString(0) else null } ?: name
-        return "${labelOf(tree)}/$saved"
+        return listOfNotNull(labelOf(tree), sub, saved).joinToString("/")
     }
 
     /** Moves [source] to the shared Downloads/Phyle folder. Needs no permission. */
-    private fun publishDownload(source: File, name: String): String {
+    private fun publishDownload(source: File, name: String, sub: String?): String {
+        val into = if (sub == null) "Phyle" else "Phyle/$sub"
         val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val type = MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(File(name).extension.lowercase())
@@ -166,7 +292,7 @@ class MainActivity : FlutterActivity() {
             ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, type ?: "application/octet-stream")
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Phyle")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$into")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             },
         ) ?: throw IOException("Could not create the file in Downloads")
@@ -190,6 +316,6 @@ class MainActivity : FlutterActivity() {
             uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null,
         )?.use { if (it.moveToFirst()) it.getString(0) else null } ?: name
         val folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        return "${folder.path}/Phyle/$saved"
+        return "${folder.path}/$into/$saved"
     }
 }

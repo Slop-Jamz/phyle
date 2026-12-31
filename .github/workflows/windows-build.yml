@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['lib/**', 'assets/**', 'test/**', 'windows/**', 'tool/mdns_check.*', 'pubspec.*', '.github/workflows/windows-build.yml']
+    paths: ['lib/**', 'assets/**', 'test/**', 'windows/**', 'tool/mdns_check.*', 'tool/e2e_windows.ps1', 'pubspec.*', '.github/workflows/windows-build.yml']
 
 permissions:
   contents: read
@@ -54,6 +54,15 @@ jobs:
           if ($p.HasExited) { throw "Phyle exited with code $($p.ExitCode)" }
           "Still running after 15 seconds"
           Stop-Process $p
+      - name: Start-up, clock icon and File Explorer menu
+        id: desktop
+        timeout-minutes: 5
+        continue-on-error: true # still scan and keep the build
+        shell: pwsh
+        run: tool\e2e_windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: windows-shots, path: shots}
       - name: Microsoft Defender scan
         shell: pwsh
         run: |
@@ -74,3 +83,6 @@ jobs:
           name: Phyle-windows-x64
           path: dist
           if-no-files-found: error
+      - name: Report the desktop checks
+        if: steps.desktop.outcome == 'failure'
+        run: exit 1

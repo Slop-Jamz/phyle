@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_send">Send</string>
+    <string name="widget_paste">Paste</string>
+    <string name="widget_receive">Receive</string>
+    <string name="widget_all">Send, paste or receive</string>
+    <string name="widget_all_about">Send files, send what you copied, or get ready to receive.</string>
+    <string name="widget_receive_about">Get ready to receive.</string>
+    <color name="widget_back">#F2F3FA</color>
+    <color name="widget_button">#D9E2FF</color>
+    <color name="widget_ink">#0B1F4B</color>
+</resources>

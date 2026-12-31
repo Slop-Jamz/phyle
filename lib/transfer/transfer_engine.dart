@@ -9,18 +9,27 @@ import 'package:path_provider/path_provider.dart';
 
 import '../android_bridge.dart';
 import '../config.dart';
+import '../file_groups.dart';
 import '../models.dart';
 import '../save_folder.dart';
 import '../state/settings.dart';
+import 'identity.dart';
 import 'pacer.dart';
 import 'transfer_link.dart';
 
 /// What a peer is asking to send us. The UI shows this and the user
 /// accepts or declines before a single byte is written to disk.
 class IncomingOffer {
-  const IncomingOffer({required this.peerName, required this.files});
+  const IncomingOffer({
+    required this.peerName,
+    required this.files,
+    this.deviceKey,
+  });
 
   final String peerName;
+
+  /// Set only when the sender proved that this key is its own.
+  final String? deviceKey;
   final List<OfferedFile> files;
 
   int get totalBytes => files.fold(0, (sum, f) => sum + f.size);
@@ -180,10 +189,24 @@ Future<File> _uniqueFile(Directory dir, String name) async {
   }
 }
 
+Future<Directory> _uniqueFolder(Directory dir, String name) async {
+  for (var i = 0; ; i++) {
+    final folder = Directory(
+      '${dir.path}${Platform.pathSeparator}$name${i == 0 ? '' : ' ($i)'}',
+    );
+    if (await FileSystemEntity.type(folder.path) ==
+        FileSystemEntityType.notFound) {
+      return folder.create();
+    }
+  }
+}
+
 /// The file-transfer protocol over an open [TransferLink].
 ///
 /// Control messages are JSON text; file contents are binary chunks.
 ///   sender   -> {"t":"offer","from":name,"files":[{name,size}...]}
+///              ("path" for files in a folder; "key" and "sig" prove who sends;
+///              long lists come first, in {"t":"offer-part","files":[...]})
 ///   receiver -> {"t":"accept"} | {"t":"decline"}
 ///              (accept may carry "limit": the most bytes per second to send)
 ///              ("text":true marks text to show instead of a file to save)
@@ -204,14 +227,30 @@ class TransferEngine {
     required void Function(TransferProgress progress) onProgress,
     required bool Function() isCancelled,
     int? Function()? limit, // bytes per second; read again as it goes
+    DeviceIdentity? identity,
   }) async {
     final inbox = _Inbox(session);
     try {
+      final ends = session.fingerprints;
+      final proof = identity == null || ends == null
+          ? const <String, String>{}
+          : {
+              'key': identity.publicKey,
+              'sig': await identity.sign(
+                sender: ends.ours,
+                receiver: ends.theirs,
+              ),
+            };
+      final parts = _split(files, session.maxMessageSize - 8 * 1024);
+      for (final part in parts.take(parts.length - 1)) {
+        await session.sendText(jsonEncode({'t': 'offer-part', 'files': part}));
+      }
       await session.sendText(
         jsonEncode({
           't': 'offer',
           'from': ownName,
-          'files': files.map((f) => f.toWire()).toList(),
+          'files': parts.last,
+          ...proof,
         }),
       );
       // A person has to walk over and tap Accept; give them time.
@@ -323,6 +362,26 @@ class TransferEngine {
     }
   }
 
+  /// The list of files in pieces that each fit in one message.
+  static List<List<Map<String, dynamic>>> _split(
+    List<QueuedFile> files,
+    int maxBytes,
+  ) {
+    final parts = [<Map<String, dynamic>>[]];
+    var used = 0;
+    for (final file in files) {
+      final wire = file.toWire();
+      final size = utf8.encode(jsonEncode(wire)).length + 1;
+      if (used + size > maxBytes && parts.last.isNotEmpty) {
+        parts.add([]);
+        used = 0;
+      }
+      parts.last.add(wire);
+      used += size;
+    }
+    return parts;
+  }
+
   /// Tell the peer we stopped, unless it already knows.
   static Future<void> _notifyCancel(TransferLink session, Object error) async {
     if (error is PeerDisconnected || error is TransferDeclined) return;
@@ -330,6 +389,21 @@ class TransferEngine {
     try {
       await session.sendText(jsonEncode({'t': 'cancel'}));
     } catch (_) {}
+  }
+
+  static Future<String?> _provenKey(
+    TransferLink session,
+    Map<String, dynamic> offer,
+  ) async {
+    final ends = session.fingerprints;
+    if (ends == null) return null;
+    final proven = await DeviceIdentity.verify(
+      publicKey: offer['key'],
+      signature: offer['sig'],
+      sender: ends.theirs,
+      receiver: ends.ours,
+    );
+    return proven ? offer['key'] as String : null;
   }
 
   /// Receive files over an already-connected [session].
@@ -352,13 +426,19 @@ class TransferEngine {
     RandomAccessFile? output;
     File? partialFile;
     try {
-      final offerMessage = await inbox.nextControl(isCancelled: isCancelled);
+      final listed = <dynamic>[];
+      var offerMessage = await inbox.nextControl(isCancelled: isCancelled);
+      while (offerMessage['t'] == 'offer-part' && listed.length < 500000) {
+        listed.addAll(offerMessage['files'] as List<dynamic>);
+        offerMessage = await inbox.nextControl(isCancelled: isCancelled);
+      }
       if (offerMessage['t'] != 'offer') {
         throw StateError('Unexpected message from peer: ${offerMessage['t']}');
       }
       final offer = IncomingOffer(
         peerName: offerMessage['from'] as String? ?? 'Unknown device',
-        files: (offerMessage['files'] as List<dynamic>? ?? [])
+        deviceKey: await _provenKey(session, offerMessage),
+        files: [...listed, ...offerMessage['files'] as List<dynamic>? ?? []]
             .map(
               (f) => OfferedFile.fromWire(Map<String, dynamic>.from(f as Map)),
             )
@@ -383,6 +463,7 @@ class TransferEngine {
       dir ??= await receiveDirectory();
       await session.sendText(jsonEncode({'t': 'accept', 'limit': ?limit}));
 
+      final folders = <String, Directory>{}; // sent folder -> where it goes
       var receivedBytes = 0;
       final speed = _Speedometer();
       var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
@@ -416,7 +497,26 @@ class TransferEngine {
         final expectedSize = (start['size'] as num?)?.toInt() ?? 0;
         final textBytes = offer.files[i].isText ? BytesBuilder() : null;
         if (textBytes == null) {
-          partialFile = await _uniqueFile(dir, currentName);
+          var into = dir;
+          final path = offer.files[i].path;
+          if (path != null) {
+            final parts = path.split('/');
+            currentName = parts.last;
+            // Android moves files to their folder once they are complete.
+            if (!Platform.isAndroid) {
+              final top = folders[parts.first] ??= await _uniqueFolder(
+                dir,
+                parts.first,
+              );
+              into = await Directory(
+                [
+                  top.path,
+                  ...parts.sublist(1, parts.length - 1),
+                ].join(Platform.pathSeparator),
+              ).create(recursive: true);
+            }
+          }
+          partialFile = await _uniqueFile(into, currentName);
           output = await partialFile.open(mode: FileMode.write);
         } else {
           currentName = 'Text';
@@ -464,16 +564,24 @@ class TransferEngine {
         String? path;
         if (partialFile != null) {
           final from = partialFile.path;
+          final parts = offer.files[i].path?.split('/');
+          final subfolder = parts?.take(parts.length - 1).join('/');
           if (androidFolder != null) {
             path = await AndroidBridge.publishDownload(
               from,
               currentName,
               folder: androidFolder,
+              subfolder: subfolder,
             );
             if (path == null) onFallback?.call();
           }
           path ??=
-              await AndroidBridge.publishDownload(from, currentName) ?? from;
+              await AndroidBridge.publishDownload(
+                from,
+                currentName,
+                subfolder: subfolder,
+              ) ??
+              from;
         }
         saved.add(
           HistoryEntry(
@@ -483,6 +591,7 @@ class TransferEngine {
             direction: TransferDirection.received,
             at: DateTime.now(),
             savedPath: path,
+            folder: topFolder(offer.files[i].path),
             text: textBytes == null
                 ? null
                 : utf8.decode(textBytes.takeBytes(), allowMalformed: true),

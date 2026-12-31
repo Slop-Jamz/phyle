@@ -269,6 +269,52 @@ def chosen_folder():
     desktop_to_phone("Documents/Inbox")
 
 
+def shared_text():
+    """What the Share menu of another app does."""
+    adb("shell", "am start -a android.intent.action.SEND -t text/plain"
+        " --es android.intent.extra.TEXT 'shared from elsewhere' -n app.phyle/.MainActivity")
+    find(r"Files and text go directly")
+    find(r"shared from elsewhere")
+    shot("15-shared")
+    print("PASS shared text is ready to send")
+
+
+def widgets():
+    """Settings > Add puts a widget on the home screen; its buttons work."""
+    tap(find(r"^\s*Settings\nTab"))
+    for _ in range(6):
+        row = find(r"Home screen widget", 1, required=False)
+        if row and row.y < 1900:
+            break
+        adb("shell", "input", "swipe", "540", "1500", "540", "900", "300")
+        time.sleep(1)
+    add = min((n for n in nodes() if re.search(r"^\s*Add\s*$", n.text)), key=lambda n: abs(n.y - row.y))
+    tap(add)
+    time.sleep(2)
+    shot("16-widget-ask")
+    tap(find(r"(?i)^\s*add( to home screen| automatically)?\s*$"))
+    time.sleep(2)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(2)
+    for _ in range(3):  # it may be on another page
+        button = find(r"^\s*Paste\s*$|\n\s*Paste\s*$", 3, required=False)
+        if button:
+            break
+        adb("shell", "input", "swipe", "900", "1200", "100", "1200", "200")
+        time.sleep(1)
+    shot("17-widget")
+    for label, expected in (("Receive", r"Keep Phyle open on this screen"), ("Paste", r"Files and text go directly"),
+                            ("Send", r"phone-file\.bin|Show roots")):
+        tap(find(rf"^\s*{label}\s*$|\n\s*{label}\s*$"))
+        find(expected, 20)
+        print(f"PASS widget button {label}")
+        if label != "Send":
+            adb("shell", "input", "keyevent", "KEYCODE_HOME")
+            time.sleep(2)
+    shot("18-widget-send")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+
 def phone_to_web():
     """The QR code on the phone's Send screen, opened in a browser. Runs
     last: the file and text of the earlier steps are still waiting to go."""
@@ -340,6 +386,8 @@ try:
         "text round trip": text_round_trip,
         "phone to web": phone_to_web,
         "chosen folder": chosen_folder,
+        "shared text": shared_text,
+        "widgets": widgets,
     }
     for name, step in steps.items():
         try:

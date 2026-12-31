@@ -5,6 +5,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../config.dart';
 import '../signaling/signaling_channel.dart';
+import 'identity.dart';
 import 'mdns_candidate.dart';
 import 'neighbors.dart';
 import 'transfer_link.dart';
@@ -32,6 +33,15 @@ class PeerSession implements TransferLink {
   bool _closed = false;
 
   RTCDataChannel? _channel;
+  String? _localSdp;
+  String? _remoteSdp;
+
+  @override
+  ({String ours, String theirs})? get fingerprints {
+    final ours = DeviceIdentity.fingerprintIn(_localSdp);
+    final theirs = DeviceIdentity.fingerprintIn(_remoteSdp);
+    return ours == null || theirs == null ? null : (ours: ours, theirs: theirs);
+  }
 
   @override
   int maxMessageSize = 65536; // what WebRTC promises when nothing is said
@@ -87,6 +97,7 @@ class PeerSession implements TransferLink {
             await _pc.setRemoteDescription(
               RTCSessionDescription(message['sdp'] as String, 'answer'),
             );
+            _remoteSdp = message['sdp'] as String;
             _readMaxMessageSize(message['sdp'] as String);
             _remoteDescriptionSet = true;
             await _flushCandidates();
@@ -236,6 +247,7 @@ class PeerSession implements TransferLink {
     _adoptChannel(channel);
     final offer = await _pc.createOffer();
     await _pc.setLocalDescription(offer);
+    _localSdp = offer.sdp;
     _signaling.send({'t': 'offer', 'sdp': offer.sdp});
     return _waitOpen();
   }
@@ -263,11 +275,13 @@ class PeerSession implements TransferLink {
     await _pc.setRemoteDescription(
       RTCSessionDescription(offer['sdp'] as String, 'offer'),
     );
+    _remoteSdp = offer['sdp'] as String;
     _readMaxMessageSize(offer['sdp'] as String);
     _remoteDescriptionSet = true;
     await _flushCandidates();
     final answer = await _pc.createAnswer();
     await _pc.setLocalDescription(answer);
+    _localSdp = answer.sdp;
     _signaling.send({'t': 'answer', 'sdp': answer.sdp});
     return _waitOpen();
   }

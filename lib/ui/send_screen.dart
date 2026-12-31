@@ -8,15 +8,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../config.dart';
+import '../file_groups.dart';
 import '../models.dart';
 import '../state/phyle_controller.dart';
 import 'code_formatter.dart';
 import 'widgets.dart';
 
 class SendScreen extends StatefulWidget {
-  const SendScreen({super.key, required this.controller});
+  const SendScreen({super.key, required this.controller, this.onHanded});
 
   final PhyleController controller;
+
+  /// Phyle was opened for something, so the right screen should show.
+  final void Function(Handed)? onHanded;
 
   @override
   State<SendScreen> createState() => _SendScreenState();
@@ -36,8 +40,25 @@ class _SendScreenState extends State<SendScreen> {
       controller.phase == SessionPhase.connecting ||
       controller.phase == SessionPhase.transferring;
 
+  StreamSubscription<Handed>? _handedSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _handedSub = controller.handed.stream.listen((handed) async {
+      widget.onHanded?.call(handed);
+      if (_busy) return;
+      if (handed.open == 'send') await _pickFiles();
+      if (handed.open == 'paste') await _pasteWhenAllowed();
+      final text = handed.text;
+      if (text != null) setState(() => _textController.text = text);
+      await _addPaths(handed.paths);
+    });
+  }
+
   @override
   void dispose() {
+    unawaited(_handedSub?.cancel());
     _linkCopiedTimer?.cancel();
     _codeController.dispose();
     _textController.dispose();
@@ -69,15 +90,95 @@ class _SendScreenState extends State<SendScreen> {
     });
   }
 
+  static String _nameOf(String path) =>
+      path.split(RegExp(r'[/\\]')).lastWhere((p) => p.isNotEmpty);
+
+  /// Android only shows the clipboard to an app that has the focus, which
+  /// takes a moment after a widget opened it.
+  Future<void> _pasteWhenAllowed() async {
+    for (var i = 0; i < 10; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (!mounted) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        continue;
+      }
+      final before = _textController.text;
+      await _paste();
+      if (!mounted || _textController.text != before) return;
+    }
+  }
+
   Future<void> _addPaths(Iterable<String> paths) async {
+    final known = {for (final file in _files) file.path};
+    Future<void> add(File file, [String? folderPath]) async {
+      if (!known.add(file.path)) return;
+      try {
+        _files.add(
+          QueuedFile(
+            path: file.path,
+            name: _nameOf(file.path),
+            size: await file.length(),
+            folderPath: folderPath,
+          ),
+        );
+      } catch (_) {} // gone, or not ours to read
+    }
+
     for (final path in paths) {
-      final file = File(path);
-      if (!await file.exists()) continue;
-      final name = path.split(RegExp(r'[/\\]')).last;
-      if (_files.any((f) => f.path == path)) continue;
-      _files.add(QueuedFile(path: path, name: name, size: await file.length()));
+      if (await FileSystemEntity.isFile(path)) {
+        await add(File(path));
+      } else if (await FileSystemEntity.isDirectory(path)) {
+        final folder = _nameOf(path);
+        // Without following links, which can lead in circles.
+        final inside = Directory(path)
+            .list(recursive: true, followLinks: false)
+            .handleError((_) {}); // folders we may not open
+        await for (final entry in inside) {
+          if (entry is! File) continue;
+          final name = _nameOf(entry.path).toLowerCase();
+          if (const {'.ds_store', 'thumbs.db', 'desktop.ini'}.contains(name)) {
+            continue;
+          }
+          final below = entry.path
+              .substring(path.length)
+              .split(RegExp(r'[/\\]'))
+              .where((p) => p.isNotEmpty);
+          await add(entry, [folder, ...below].join('/'));
+        }
+      }
     }
     if (mounted) setState(() {});
+  }
+
+  Future<void> _pickFolder() async {
+    final path = await FilePicker.platform.getDirectoryPath();
+    if (path != null) await _addPaths([path]);
+  }
+
+  /// One row per file, and one per folder.
+  List<Widget> _fileRows() {
+    final groups = groupFiles(_files.map((f) => f.offered));
+    final loose = _files.where((f) => f.folderPath == null).iterator;
+    return [
+      for (final group in groups)
+        if (group.isFolder)
+          QueuedFileRow(
+            name: group.label,
+            size: group.size,
+            isFolder: true,
+            onRemove: () => setState(
+              () => _files.removeWhere(
+                (f) => topFolder(f.folderPath) == group.name,
+              ),
+            ),
+          )
+        else if ((loose..moveNext()).current case final file)
+          QueuedFileRow(
+            name: file.name,
+            size: file.size,
+            onRemove: () => setState(() => _files.remove(file)),
+          ),
+    ];
   }
 
   Future<void> _pickFiles() async {
@@ -240,26 +341,27 @@ class _SendScreenState extends State<SendScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Any size. Multiple files are fine.',
+                    Platform.isAndroid || Platform.isIOS
+                        ? 'Any size. Multiple files are fine.'
+                        : 'Any size. Multiple files and folders are fine.',
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 ],
               ),
             ),
           ),
-          if (_files.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            GroupCard(
-              child: Column(
-                children: [
-                  for (var i = 0; i < _files.length; i++)
-                    QueuedFileRow(
-                      file: _files[i],
-                      onRemove: () => setState(() => _files.removeAt(i)),
-                    ),
-                ],
+          if (!Platform.isAndroid && !Platform.isIOS)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _busy ? null : _pickFolder,
+                icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                label: const Text('Add a folder'),
               ),
             ),
+          if (_files.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            GroupCard(child: Column(children: _fileRows())),
           ],
 
           // ---- Text ----

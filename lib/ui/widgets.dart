@@ -139,18 +139,29 @@ class DeviceRow extends StatelessWidget {
 }
 
 class QueuedFileRow extends StatelessWidget {
-  const QueuedFileRow({super.key, required this.file, required this.onRemove});
+  const QueuedFileRow({
+    super.key,
+    required this.name,
+    required this.size,
+    required this.onRemove,
+    this.isFolder = false,
+  });
 
-  final QueuedFile file;
+  final String name;
+  final int size;
+  final bool isFolder;
   final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return ListTile(
-      leading: Icon(Icons.insert_drive_file_outlined, color: scheme.primary),
-      title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(formatBytes(file.size)),
+      leading: Icon(
+        isFolder ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+        color: scheme.primary,
+      ),
+      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(formatBytes(size)),
       trailing: IconButton(
         icon: const Icon(Icons.close, size: 18),
         onPressed: onRemove,

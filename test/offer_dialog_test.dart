@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -198,13 +200,20 @@ void main() {
       addTearDown(t.view.reset);
       final controller = _FakeController();
       await t.pumpWidget(PhyleApp(controller: controller));
+      Future<void> toggle(String title) async {
+        final row = find.widgetWithText(ListTile, title);
+        await t.ensureVisible(row);
+        await t.pump();
+        await t.tap(find.descendant(of: row, matching: find.byType(Switch)));
+      }
+
       await t.tap(find.text('Settings').last);
       await t.pump(const Duration(seconds: 1));
       expect(find.text('Downloads/Phyle'), findsOneWidget);
-      await t.tap(find.byType(Switch).at(0));
+      await toggle('Play sound effects');
       await t.pump();
       expect(controller.settings.sounds, isFalse);
-      await t.tap(find.byType(Switch).at(1));
+      await toggle('Sending speed limit');
       await t.pump();
       final box = find.byType(TextField).hitTestable().first;
       await t.enterText(box, '8');
@@ -226,11 +235,104 @@ void main() {
       controller.setOffer(null);
       await t.pump(const Duration(seconds: 1));
       await t.pump(const Duration(seconds: 1));
+      await t.ensureVisible(find.byTooltip('Use Downloads/Phyle'));
+      await t.pump();
       await t.tap(find.byTooltip('Use Downloads/Phyle'));
       await t.pump();
       expect(controller.settings.saveLocation, isNull);
     });
   }
+
+  testWidgets('a proven device can be accepted from now on', (t) async {
+    final controller = _FakeController();
+    await t.pumpWidget(PhyleApp(controller: controller));
+    controller.setOffer(offer);
+    await t.pump(const Duration(seconds: 1));
+    // Nothing proves who this is.
+    expect(find.text('Always accept from this device'), findsNothing);
+    controller.setOffer(null);
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    controller.setOffer(
+      IncomingOffer(peerName: 'My phone', files: offer.files, deviceKey: 'k'),
+    );
+    await t.pump(const Duration(seconds: 1));
+    await t.tap(find.text('Always accept from this device'));
+    await t.pump();
+    await t.tap(find.text('Accept'));
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    expect(controller.answer, isTrue);
+    expect(controller.settings.trusts('k'), isTrue);
+    expect(controller.settings.trusts('other'), isFalse);
+    expect(controller.settings.trusts(null), isFalse);
+    expect(
+      controller.settings.copyWith(autoAccept: false).trusts('k'),
+      isFalse,
+    );
+    await t.tap(find.text('Settings').last);
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('My phone'), findsOneWidget);
+    await t.tap(find.byTooltip('Forget My phone'));
+    await t.pump();
+    expect(controller.settings.trusts('k'), isFalse);
+  });
+
+  testWidgets('files, folders and text handed over are ready to send', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(800, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final temp = Directory.systemTemp.createTempSync('phyle_h');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    File('${temp.path}/Trip/day 1/a.txt')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('12345');
+    File('${temp.path}/Trip/b.txt').writeAsStringSync('1');
+    File('${temp.path}/Trip/Thumbs.db').writeAsStringSync('1');
+    File('${temp.path}/c.txt').writeAsStringSync('1');
+    final controller = _FakeController();
+    await t.pumpWidget(PhyleApp(controller: controller));
+    await t.tap(find.text('History'));
+    await t.pump();
+    await t.runAsync(() async {
+      controller.handed.add(
+        Handed(paths: ['${temp.path}/Trip', '${temp.path}/c.txt'], text: 'hi'),
+      );
+    });
+    // Real files in a test with a fake clock: let both move.
+    for (var i = 0; i < 40; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await t.pump();
+    }
+    expect(find.text('Trip (2 files)'), findsOneWidget);
+    expect(find.text('c.txt'), findsOneWidget);
+    await t.tap(find.text('Show QR code'));
+    await t.pump();
+    final out = controller.shared!();
+    expect(out.map((f) => f.folderPath).toSet(), {
+      'Trip/day 1/a.txt',
+      'Trip/b.txt',
+      null,
+    });
+    expect(out.last.isText, isTrue);
+    await t.tap(find.byTooltip('Remove').last);
+    await t.pump();
+    expect(find.text('c.txt'), findsNothing);
+    await t.tap(find.byTooltip('Remove').first);
+    await t.pump();
+    expect(find.text('Trip (2 files)'), findsNothing);
+    controller.handed.add(const Handed(open: 'receive'));
+    await t.pump();
+    await t.pump();
+    expect(
+      find.textContaining('Keep Phyle open on this').hitTestable(),
+      findsWidgets,
+    );
+  });
 
   test('settings survive a restart, and damage', () {
     const settings = Settings(

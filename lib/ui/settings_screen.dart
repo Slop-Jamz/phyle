@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../android_bridge.dart';
 import '../config.dart';
 import '../save_folder.dart';
 import '../state/phyle_controller.dart';
@@ -26,6 +29,78 @@ class SettingsScreen extends StatelessWidget {
               ?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 24),
+        if (Platform.isWindows) ...[
+          GroupCard(
+            child: _Row(
+              icon: Icons.power_settings_new,
+              title: 'Launch at login',
+              subtitle:
+                  'Ready to receive as soon as your PC starts. Closing the '
+                  'window keeps Phyle running by the clock.',
+              onTap: () => _setLaunch(!settings.launchAtLogin),
+              trailing: Switch(
+                value: settings.launchAtLogin,
+                onChanged: _setLaunch,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          GroupCard(
+            child: _Row(
+              icon: Icons.mouse_outlined,
+              title: 'Send from File Explorer',
+              subtitle:
+                  'Right-click files and folders to send them. On Windows 11 '
+                  'it is under "Show more options".',
+              onTap: () => _setExplorer(!settings.explorerMenu),
+              trailing: Switch(
+                value: settings.explorerMenu,
+                onChanged: _setExplorer,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        GroupCard(
+          child: Column(
+            children: [
+              _Row(
+                icon: Icons.verified_user_outlined,
+                title: 'Auto-accept',
+                subtitle: settings.trusted.isEmpty
+                    ? 'To add a device, send something from it and tick '
+                          '"Always accept from this device" here.'
+                    : 'Accept from these devices without asking',
+                trailing: Switch(
+                  value: settings.autoAccept && settings.trusted.isNotEmpty,
+                  onChanged: settings.trusted.isEmpty
+                      ? null
+                      : (on) => controller.updateSettings(
+                          controller.settings.copyWith(autoAccept: on),
+                        ),
+                ),
+              ),
+              for (final device in settings.trusted)
+                ListTile(
+                  contentPadding: const EdgeInsets.only(left: 56, right: 12),
+                  title: Text(device.name),
+                  trailing: IconButton(
+                    tooltip: 'Forget ${device.name}',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => controller.updateSettings(
+                      controller.settings.copyWith(
+                        trusted: [
+                          for (final d in controller.settings.trusted)
+                            if (d.key != device.key) d,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         GroupCard(
           child: _Row(
             icon: Icons.folder_outlined,
@@ -96,6 +171,28 @@ class SettingsScreen extends StatelessWidget {
             style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
           ),
         ),
+        if (Platform.isAndroid) ...[
+          const SizedBox(height: 12),
+          GroupCard(
+            child: Column(
+              children: [
+                for (final (which, title, subtitle) in const [
+                  ('all', 'Home screen widget', 'Send, Paste and Receive'),
+                  ('receive', 'Small widget', 'Just Receive'),
+                ])
+                  _Row(
+                    icon: Icons.widgets_outlined,
+                    title: title,
+                    subtitle: subtitle,
+                    trailing: FilledButton.tonal(
+                      onPressed: () => _addWidget(context, which),
+                      child: const Text('Add'),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 24),
         Text(
           'Phyle ${PhyleConfig.version}',
@@ -105,6 +202,25 @@ class SettingsScreen extends StatelessWidget {
       ],
     );
   }
+
+  Future<void> _addWidget(BuildContext context, String which) async {
+    final asked = await AndroidBridge.addWidget(which);
+    if (asked == true || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Hold an empty spot on your home screen, tap Widgets, and pick Phyle.',
+        ),
+      ),
+    );
+  }
+
+  void _setLaunch(bool on) => controller.updateSettings(
+    controller.settings.copyWith(launchAtLogin: on),
+  );
+
+  void _setExplorer(bool on) =>
+      controller.updateSettings(controller.settings.copyWith(explorerMenu: on));
 
   void _setSounds(bool on) =>
       controller.updateSettings(controller.settings.copyWith(sounds: on));

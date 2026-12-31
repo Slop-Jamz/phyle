@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../file_groups.dart';
 import '../models.dart';
 import '../state/phyle_controller.dart';
 import 'history_screen.dart';
@@ -94,6 +95,7 @@ class _PhyleAppState extends State<PhyleApp> {
     _offerDialogOpen = true;
     final texts = offer.files.where((f) => f.isText).length;
     final files = offer.files.length - texts;
+    var always = false;
     showDialog<void>(
       context: navigator.context,
       barrierDismissible: false,
@@ -110,7 +112,7 @@ class _PhyleAppState extends State<PhyleApp> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final file in offer.files)
+                for (final file in groupFiles(offer.files).take(200))
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
                     child: Row(
@@ -118,13 +120,15 @@ class _PhyleAppState extends State<PhyleApp> {
                         Icon(
                           file.isText
                               ? Icons.notes_outlined
+                              : file.isFolder
+                              ? Icons.folder_outlined
                               : Icons.insert_drive_file_outlined,
                           size: 18,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            file.isText ? 'Text' : file.name,
+                            file.isText ? 'Text' : file.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -155,6 +159,16 @@ class _PhyleAppState extends State<PhyleApp> {
                       ],
                     ),
                   ),
+                if (offer.deviceKey != null)
+                  StatefulBuilder(
+                    builder: (context, setLocal) => CheckboxListTile(
+                      value: always,
+                      onChanged: (on) => setLocal(() => always = on!),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text('Always accept from this device'),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -172,6 +186,7 @@ class _PhyleAppState extends State<PhyleApp> {
             onPressed: () {
               _offerDialogOpen = false;
               Navigator.pop(dialogContext);
+              if (always) _controller.alwaysAccept(offer);
               _controller.answerOffer(true);
             },
             child: const Text('Accept'),
@@ -208,7 +223,11 @@ class _PhyleAppState extends State<PhyleApp> {
         listenable: _controller,
         builder: (context, _) {
           final screens = [
-            SendScreen(controller: _controller),
+            SendScreen(
+              controller: _controller,
+              onHanded: (handed) =>
+                  setState(() => _tab = handed.open == 'receive' ? 1 : 0),
+            ),
             ReceiveScreen(controller: _controller),
             HistoryScreen(controller: _controller),
             SettingsScreen(controller: _controller),

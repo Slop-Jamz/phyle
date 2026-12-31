@@ -17,12 +17,34 @@ class AndroidBridge {
     String path,
     String name, {
     String? folder,
-  }) =>
-      _call('publishDownload', {'path': path, 'name': name, 'folder': ?folder});
+    String? subfolder,
+  }) => _call('publishDownload', {
+    'path': path,
+    'name': name,
+    'folder': ?folder,
+    'subfolder': ?subfolder,
+  });
 
   /// Lets the user pick a folder: its `uri` and `label`, or null.
   static Future<Map<String, String>?> chooseFolder() async =>
       (await _call<Map<Object?, Object?>>('chooseFolder'))?.cast();
+
+  /// Asks Android to put a widget on the home screen: "all" or "receive".
+  /// Not true if the home screen cannot do that.
+  static Future<bool?> addWidget(String which) => _call('addWidget', which);
+
+  /// What other apps share with Phyle: a `text`, or `paths` of copies. From
+  /// Phyle's widgets: `open`, naming the button.
+  /// [onShared] also runs for things shared later.
+  static Future<void> listenForShared(
+    void Function(Map<Object?, Object?>) onShared,
+  ) {
+    if (!Platform.isAndroid) return Future.value();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'shared') onShared(call.arguments as Map);
+    });
+    return _call<void>('ready');
+  }
 
   static Future<void> playSound(String asset) =>
       _call<void>('playSound', asset);

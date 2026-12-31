@@ -35,6 +35,8 @@ class MemoryLink implements TransferLink {
   @override
   Stream<Object> get messages => incoming.stream;
   @override
+  ({String ours, String theirs})? fingerprints;
+  @override
   int maxMessageSize = 256 * 1024;
   @override
   Future<void> sendText(String text) async => _deliver(text);
