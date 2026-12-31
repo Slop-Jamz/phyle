@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
+import '../config.dart';
 import '../models.dart';
 import '../state/phyle_controller.dart';
 import 'widgets.dart';
@@ -24,6 +27,8 @@ class _SendScreenState extends State<SendScreen> {
   final TextEditingController _textController = TextEditingController();
   NearbyDevice? _selected;
   bool _dragging = false;
+  bool _linkCopied = false;
+  Timer? _linkCopiedTimer;
 
   PhyleController get controller => widget.controller;
   bool get _busy =>
@@ -32,6 +37,7 @@ class _SendScreenState extends State<SendScreen> {
 
   @override
   void dispose() {
+    _linkCopiedTimer?.cancel();
     _codeController.dispose();
     _textController.dispose();
     super.dispose();
@@ -77,6 +83,89 @@ class _SendScreenState extends State<SendScreen> {
     final result = await FilePicker.platform.pickFiles(allowMultiple: true);
     if (result == null) return;
     await _addPaths(result.files.map((f) => f.path).whereType<String>());
+  }
+
+  Future<void> _copyLink(String link) async {
+    await Clipboard.setData(ClipboardData(text: link));
+    if (!mounted) return;
+    setState(() => _linkCopied = true);
+    _linkCopiedTimer?.cancel();
+    _linkCopiedTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _linkCopied = false);
+    });
+  }
+
+  /// Path 3: the other device has no Phyle, only a web browser.
+  Widget _browserCard(ColorScheme scheme) {
+    final code = controller.shareCode;
+    final link = code == null ? null : PhyleConfig.webReceiveLink(code);
+    final soft = TextStyle(color: scheme.onSurfaceVariant);
+    final items = _outgoing();
+    final tooBig = items.isNotEmpty && !PhyleController.fitsBrowser(items);
+    if (link == null || tooBig || items.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FilledButton.tonalIcon(
+            onPressed: _busy || items.isEmpty || tooBig
+                ? null
+                : () => controller.shareWithBrowser(_outgoing),
+            icon: const Icon(Icons.qr_code_2, size: 20),
+            label: const Text('Show QR code'),
+          ),
+          if (tooBig) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Browsers can take up to '
+              '${formatBytes(PhyleConfig.maxBrowserBytes)} at a time. For more, '
+              'use Phyle on both devices: it has no limit.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: scheme.error),
+            ),
+          ],
+        ],
+      );
+    }
+    return Column(
+      children: [
+        QrImageView(
+          data: link,
+          size: 168,
+          backgroundColor: Colors.white,
+          padding: const EdgeInsets.all(12),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'Scan this with the other device, then tap Accept there. '
+          'Keep Phyle open.',
+          textAlign: TextAlign.center,
+          style: soft,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          link.replaceFirst('https://', ''),
+          textAlign: TextAlign.center,
+          style: soft.copyWith(fontSize: 12),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: () => _copyLink(link),
+              icon: Icon(_linkCopied ? Icons.check : Icons.link, size: 18),
+              label: Text(_linkCopied ? 'Copied' : 'Copy link'),
+            ),
+            OutlinedButton(
+              onPressed: controller.stopSharing,
+              child: const Text('Stop'),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   @override
@@ -314,6 +403,22 @@ class _SendScreenState extends State<SendScreen> {
               ),
             ),
           ),
+
+          // ---- Path 3: a web browser ----
+          if (PhyleConfig.ownRelay.isEmpty) ...[
+            const SectionLabel(
+              icon: Icons.qr_code_2,
+              title: 'Send to a web browser',
+              subtitle: 'No Phyle on the other device? They scan a QR code.',
+              tag: 'No app',
+            ),
+            GroupCard(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: _browserCard(scheme),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,

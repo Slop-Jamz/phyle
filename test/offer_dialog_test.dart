@@ -9,6 +9,14 @@ import 'package:phyle/ui/app.dart';
 class _FakeController extends PhyleController {
   bool? answer;
   List<QueuedFile>? sent;
+  List<QueuedFile> Function()? shared;
+
+  @override
+  Future<void> shareWithBrowser(List<QueuedFile> Function() outgoing) async {
+    shared = outgoing;
+    shareCode = 'ABCD-1234';
+    notifyListeners();
+  }
 
   @override
   Future<void> sendWithCode(String code, List<QueuedFile> files) async =>
@@ -149,6 +157,38 @@ void main() {
     await t.pump();
     expect(controller.sent!.single.isText, isTrue);
     expect(controller.sent!.single.size, 'from clipboard'.length);
+  });
+
+  testWidgets('a QR code lets a web browser receive', (t) async {
+    t.view.physicalSize = const Size(800, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final controller = _FakeController();
+    await t.pumpWidget(PhyleApp(controller: controller));
+    FilledButton button() => t.widget(
+      find.ancestor(
+        of: find.text('Show QR code'),
+        matching: find.bySubtype<FilledButton>(),
+      ),
+    );
+    expect(button().onPressed, isNull);
+    await t.enterText(find.byType(TextField).first, 'hi');
+    await t.pump();
+    await t.tap(find.text('Show QR code'));
+    await t.pump();
+    expect(controller.shared!().single.isText, isTrue);
+    expect(find.textContaining('/phyle/#get=ABCD-1234'), findsOneWidget);
+    await t.tap(find.text('Stop'));
+    await t.pump();
+    expect(find.text('Show QR code'), findsOneWidget);
+  });
+
+  test('browser transfers are capped at 500 MB', () {
+    QueuedFile file(int size) => QueuedFile(path: 'x', name: 'x', size: size);
+    const limit = 500 * 1024 * 1024;
+    expect(PhyleController.fitsBrowser([file(limit)]), isTrue);
+    expect(PhyleController.fitsBrowser([file(limit), file(1)]), isFalse);
+    expect(PhyleController.fitsBrowser([]), isFalse);
   });
 
   testWidgets('the dialog closes if the sender disconnects', (t) async {

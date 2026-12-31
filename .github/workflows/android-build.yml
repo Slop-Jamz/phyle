@@ -74,6 +74,7 @@ jobs:
           for mode in "" silent; do
             for browser in chromium firefox; do timeout 240 tool/e2e_browser_lan.sh "$PWD/bundle/phyle" $browser $mode; done
           done
+          for browser in chromium firefox; do timeout 240 tool/e2e_browser_lan.sh "$PWD/bundle/phyle" $browser silent get; done
 
   transfer-test:
     needs: [apk, desktop-peer]

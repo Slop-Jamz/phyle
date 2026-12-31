@@ -15,6 +15,9 @@ abstract class TransferLink {
 
   Future<void> sendText(String text);
 
+  /// The largest piece of file data the other side takes in one message.
+  int get maxMessageSize;
+
   /// Sends file data, waiting while too much is already queued.
   Future<void> sendBinary(Uint8List chunk);
 }

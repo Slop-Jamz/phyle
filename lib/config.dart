@@ -14,7 +14,7 @@ class PhyleConfig {
 
   /// Shown when a web browser reports why it could not connect.
   /// Keep in step with pubspec.yaml (a test checks).
-  static const String version = '0.4.0';
+  static const String version = '0.5.0';
 
   /// Optional: use your own relay (see relay/README.md) instead of the
   /// public brokers. Both devices need a build with the same setting:
@@ -28,6 +28,14 @@ class PhyleConfig {
   /// Null when using an own relay: the page only knows the public brokers.
   static String? webLink(String code) =>
       ownRelay.isEmpty ? '$webSender#$code' : null;
+
+  /// Opens the same page to receive from this device instead.
+  static String? webReceiveLink(String code) =>
+      ownRelay.isEmpty ? '$webSender#get=$code' : null;
+
+  /// Browsers keep a download in memory until it is saved, so transfers to
+  /// one are capped. Keep in step with MAX_DOWNLOAD in docs/phyle.js.
+  static const int maxBrowserBytes = 500 * 1024 * 1024;
 
   /// STUN servers for NAT traversal on the code path. STUN only tells a
   /// peer its own public address; it never sees file data.

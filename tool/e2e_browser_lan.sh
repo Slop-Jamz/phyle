@@ -1,6 +1,7 @@
 #!/bin/bash
 # A web browser on the same network as a desktop Phyle whose firewall blocks
-# incoming connections, as Windows does. Usage: <peer executable> [chromium|firefox] [silent]
+# incoming connections, as Windows does. Usage: <peer executable> [chromium|firefox] [silent] [get]
+# get: the browser receives from the desktop peer instead.
 # silent: the browser never answers when asked for its address.
 set -e
 peer=$1; dir=$(mktemp -d); code="TEST-$((RANDOM % 9000 + 1000))"
@@ -31,15 +32,16 @@ if ! ip netns list | grep -q phone; then
 fi
 [ "${3:-}" != silent ] || sudo iptables -I INPUT -i home0 -p udp --sport 5353 -j DROP
 head -c 20000000 /dev/urandom > "$dir/photo.jpg"; mkdir "$dir/in"
-PEER_MODE=receive PEER_CODE=$code PEER_PATH="$dir/in" LIBGL_ALWAYS_SOFTWARE=1 timeout 200 xvfb-run -a "$peer" > "$dir/log" 2>&1 & pid=$!
+if [ "$4" = get ]; then mode=share; from="$dir/photo.jpg"; to="$dir/in/photo.jpg"; else mode=receive; from="$dir/in"; to="$dir/photo.jpg"; fi
+PEER_MODE=$mode PEER_CODE=$code PEER_PATH="$from" LIBGL_ALWAYS_SOFTWARE=1 timeout 200 xvfb-run -a "$peer" > "$dir/log" 2>&1 & pid=$!
 sleep 6
-chmod -R a+rX "$dir"
-timeout 150 sudo ip netns exec phone sudo -u "$USER" env HOME="$HOME" ~/pw/bin/python "$(dirname "$0")/e2e_browser_lan.py" "$code" "$dir/photo.jpg" "${2:-chromium}" && ok=1 || ok=0
+chmod -R a+rwX "$dir"
+timeout 150 sudo ip netns exec phone sudo -u "$USER" env HOME="$HOME" ~/pw/bin/python "$(dirname "$0")/e2e_browser_lan.py" "$code" "$to" "${2:-chromium}" $4 && ok=1 || ok=0
 sleep 3 # the peer finishes writing its log
 sudo iptables -L INPUT -v -n | grep home0
 grep '^peer:' "$dir/log" | cut -c1-300 || true
 if [ $ok = 1 ] && cmp "$dir/photo.jpg" "$dir/in/photo.jpg"; then
-  echo "PASS ${2:-chromium} ${3:-} -> firewalled desktop on the same network"
+  echo "PASS ${2:-chromium} ${3:-} ${4:+<}-> firewalled desktop on the same network"
 else
-  echo "FAIL ${2:-chromium} ${3:-} -> firewalled desktop on the same network"; exit 1
+  echo "FAIL ${2:-chromium} ${3:-} ${4:+<}-> firewalled desktop on the same network"; exit 1
 fi

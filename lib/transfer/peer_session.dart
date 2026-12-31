@@ -32,6 +32,9 @@ class PeerSession implements TransferLink {
   bool _closed = false;
 
   RTCDataChannel? _channel;
+
+  @override
+  int maxMessageSize = 65536; // what WebRTC promises when nothing is said
   int _sentSinceCheck = 0;
 
   @override
@@ -84,6 +87,7 @@ class PeerSession implements TransferLink {
             await _pc.setRemoteDescription(
               RTCSessionDescription(message['sdp'] as String, 'answer'),
             );
+            _readMaxMessageSize(message['sdp'] as String);
             _remoteDescriptionSet = true;
             await _flushCandidates();
           case 'ice':
@@ -103,6 +107,18 @@ class PeerSession implements TransferLink {
         // other candidates to try.
       }
     }, onError: (_) {});
+  }
+
+  void _readMaxMessageSize(String sdp) {
+    final said = RegExp(
+      r'^a=max-message-size:(\d+)',
+      multiLine: true,
+    ).firstMatch(sdp)?[1];
+    final size = int.tryParse(said ?? '');
+    // Zero means "any size".
+    if (size != null) {
+      maxMessageSize = size == 0 ? PhyleConfig.chunkSize : size;
+    }
   }
 
   Future<void> _addCandidate(String line, Map<String, dynamic> message) async {
@@ -247,6 +263,7 @@ class PeerSession implements TransferLink {
     await _pc.setRemoteDescription(
       RTCSessionDescription(offer['sdp'] as String, 'offer'),
     );
+    _readMaxMessageSize(offer['sdp'] as String);
     _remoteDescriptionSet = true;
     await _flushCandidates();
     final answer = await _pc.createAnswer();

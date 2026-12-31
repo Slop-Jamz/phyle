@@ -1,7 +1,7 @@
 // The desktop side of the Android end-to-end test (tool/e2e_android.py).
 // Uses the app's own pairing, connection and transfer code, without the UI.
 //
-// PEER_MODE=send|receive  PEER_CODE=ABCD-1234  PEER_PATH=<file or folder>
+// PEER_MODE=send|receive|share (send to a web browser)  PEER_CODE=ABCD-1234  PEER_PATH=<file or folder>
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,10 +18,19 @@ Future<void> main() async {
   final path = env['PEER_PATH']!;
   void log(String message) => stdout.writeln('peer: $message');
   try {
-    if (env['PEER_MODE'] == 'send') {
-      final session = await PeerSession.connectAsSender(
-        await AutoSignaling.guest(code),
-      );
+    final mode = env['PEER_MODE'];
+    if (mode == 'send' || mode == 'share') {
+      final PeerSession session;
+      if (mode == 'share') {
+        final host = AutoSignaling.host(code);
+        log('waiting');
+        await host.peerJoined;
+        session = await PeerSession.connectAsReceiver(host);
+      } else {
+        session = await PeerSession.connectAsSender(
+          await AutoSignaling.guest(code),
+        );
+      }
       log('connected');
       final file = File(path);
       await TransferEngine.sendFiles(

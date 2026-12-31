@@ -33,6 +33,8 @@ class MemoryLink implements TransferLink {
   @override
   Stream<Object> get messages => incoming.stream;
   @override
+  int maxMessageSize = 256 * 1024;
+  @override
   Future<void> sendText(String text) async => _deliver(text);
   @override
   Future<void> sendBinary(Uint8List chunk) async {

@@ -219,6 +219,7 @@ class TransferEngine {
         throw StateError('Unexpected reply from peer: ${reply['t']}');
       }
 
+      final chunkSize = min(PhyleConfig.chunkSize, session.maxMessageSize);
       final totalBytes = files.fold<int>(0, (sum, f) => sum + f.size);
       var sentBytes = 0;
       final speed = _Speedometer();
@@ -257,9 +258,9 @@ class TransferEngine {
             if (inbox.peerCancelled) throw TransferCancelled(byPeer: true);
             final Uint8List chunk;
             if (raf != null) {
-              chunk = await raf.read(PhyleConfig.chunkSize);
+              chunk = await raf.read(chunkSize);
             } else {
-              final end = min(at + PhyleConfig.chunkSize, text!.length);
+              final end = min(at + chunkSize, text!.length);
               chunk = Uint8List.sublistView(text, at, end);
               at = end;
             }

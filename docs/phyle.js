@@ -1,4 +1,5 @@
-// Sends files from a web browser to a device running Phyle.
+// Sends files from a web browser to a device running Phyle, or receives
+// them from one (links that end in #get=CODE).
 //
 // Speaks the same language as the app: pairing is lib/signaling/
 // auto_signaling.dart, the transfer is lib/transfer/transfer_engine.dart.
@@ -14,6 +15,9 @@ const ICE_SERVERS = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 ];
 const MAX_TEXT = 1024 * 1024; // longer text arrives as a file
+// A browser holds a download in memory until it is saved. Keep in step with
+// maxBrowserBytes in lib/config.dart.
+const MAX_DOWNLOAD = 500 * 1024 * 1024;
 const MAX_CHUNK = 256 * 1024;
 const HIGH_WATER = 8 * 1024 * 1024;
 const LOW_WATER = 2 * 1024 * 1024;
@@ -229,7 +233,11 @@ class Meeting {
 
 /** The encrypted direct connection to the receiver. */
 class Peer {
-  constructor(code) {
+  constructor(code, { receiving = false } = {}) {
+    this.receiving = receiving;
+    this.incoming = null; // the file arriving now
+    this.arrived = [];
+    this.received = 0; // bytes
     this.inbox = [];
     this.gone = false;
     this.cancelled = false; // by us
@@ -350,7 +358,8 @@ class Peer {
     this.meeting.joined.then(() => this.wake());
     await this.meeting.open();
     await this.until(() => this.meeting.peer, 25000, () => this.meeting.reachedBroker
-      ? 'No device is waiting with that code. Codes change after every transfer, so check the Receive screen for the current one.'
+      ? this.receiving ? 'This link is no longer active. On the other device, press Show QR code again and scan the new one.'
+      : 'No device is waiting with that code. Codes change after every transfer, so check the Receive screen for the current one.'
       : 'Could not reach the pairing service. Check your internet connection, or try another network.');
     const channel = this.channel = this.pc.createDataChannel('phyle', { ordered: true });
     channel.binaryType = 'arraybuffer';
@@ -358,11 +367,21 @@ class Peer {
     channel.onopen = channel.onbufferedamountlow = () => this.wake();
     channel.onclose = () => this.lost();
     channel.onmessage = ({ data }) => {
-      if (typeof data !== 'string') return;
+      if (typeof data !== 'string') return this.store(data);
+      let message;
       try {
-        this.inbox.push(JSON.parse(data));
+        message = JSON.parse(data);
       } catch {
         return;
+      }
+      // File data follows at once, so these cannot wait their turn.
+      if (this.receiving && message.t === 'file-start') {
+        this.incoming = { size: message.size, got: 0, parts: [], loose: [], looseBytes: 0 };
+      } else if (this.receiving && message.t === 'file-end') {
+        if (this.incoming) this.arrived.push(this.incoming);
+        this.incoming = null;
+      } else {
+        this.inbox.push(message);
       }
       this.wake();
     };
@@ -380,6 +399,23 @@ class Peer {
       clearInterval(this.observer);
     }
     this.chunk = Math.min(MAX_CHUNK, this.pc.sctp?.maxMessageSize || 65536);
+  }
+
+  /** Adds data to the arriving file. Blobs let the browser move it to disk. */
+  store(data) {
+    const file = this.incoming;
+    if (!file) return;
+    file.got += data.byteLength;
+    if (file.got > file.size) return this.lost(); // more than announced
+    file.loose.push(data);
+    file.looseBytes += data.byteLength;
+    if (file.looseBytes >= 8 * 1024 * 1024) {
+      file.parts.push(new Blob(file.loose));
+      file.loose = [];
+      file.looseBytes = 0;
+    }
+    this.received += data.byteLength;
+    this.onData?.(this.received);
   }
 
   tell(message) {
@@ -479,11 +515,71 @@ async function sendAll(peer, files, onProgress) {
   await peer.reply(5000).catch(() => {});
 }
 
+/** Types the browser can preview or share. Others stay plain data, so a
+ *  received page or script can never run here. */
+const TYPES = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
+  webp: 'image/webp', heic: 'image/heic', mp4: 'video/mp4', mov: 'video/quicktime',
+  webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav',
+  pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', zip: 'application/zip',
+};
+
+/** Returns the received files; text has a `text` property instead of data. */
+async function receiveAll(peer, decide, onProgress) {
+  const offer = await peer.reply(30000);
+  if (offer.t !== 'offer' || !Array.isArray(offer.files)) throw new Error('no offer');
+  const items = offer.files.map((f) => ({
+    name: String(f.name || 'file').split(/[/\\\\]/).pop() || 'file',
+    size: Math.max(0, Number(f.size) || 0),
+    isText: f.text === true && f.size <= MAX_TEXT,
+  }));
+  const total = items.reduce((n, f) => n + f.size, 0);
+  if (total > MAX_DOWNLOAD) {
+    peer.tell({ t: 'decline' });
+    throw new Problem(`That is ${formatBytes(total)}. A browser can take up to ${formatBytes(MAX_DOWNLOAD)} at a time. For more, use Phyle on both devices.`);
+  }
+  let answer = null;
+  decide(String(offer.from || 'Someone'), items, total, (yes) => {
+    answer = yes;
+    peer.wake();
+  });
+  await peer.until(() => answer !== null, 10 * 60 * 1000, () => 'Nobody answered in time.');
+  if (!answer) {
+    peer.tell({ t: 'decline' });
+    return null;
+  }
+  let index = 0;
+  peer.onData = (done) => onProgress(items[index], done, total);
+  onProgress(items[0], 0, total);
+  peer.tell({ t: 'accept' });
+  for (; index < items.length; index++) {
+    const item = items[index];
+    while (peer.arrived.length <= index) {
+      const before = peer.received;
+      await peer.until(() => peer.arrived.length > index || peer.received !== before,
+        60000, () => 'The connection stalled.');
+    }
+    const got = peer.arrived[index];
+    if (got.got !== item.size) throw new Problem(`${item.name} arrived incomplete.`);
+    const type = TYPES[item.name.split('.').pop().toLowerCase()] || 'application/octet-stream';
+    const data = new File([...got.parts, ...got.loose], item.name, { type });
+    peer.arrived[index] = {};
+    if (item.isText) item.text = await data.text();
+    else item.data = data;
+    peer.tell({ t: 'file-saved', name: item.name });
+  }
+  // Everything is here already; a lost goodbye is not a failure.
+  await peer.reply(10000).then(() => peer.tell({ t: 'done-ack' })).catch(() => {});
+  return items;
+}
+
 // ------------------------------------------------------------------- page
 
 const $ = (id) => document.getElementById(id);
 let files = [];
 let active = null;
+let getCode = null; // set when the link is for receiving
+let unsaved = false;
 
 function formatBytes(n) {
   if (n < 1024) return `${n} B`;
@@ -550,6 +646,140 @@ function show(title, detail = '', { fraction = null, state = 'busy' } = {}) {
   $('cancel').hidden = $('stay').hidden = state !== 'busy';
   $('again').hidden = state === 'busy';
   $('again').textContent = state === 'done' ? 'Send more' : 'Try again';
+  $('received').hidden = $('accept').hidden = $('decline').hidden = true;
+}
+
+function saveFile(file) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10 * 60 * 1000);
+}
+
+function showReceived(items) {
+  const data = items.filter((f) => f.data).map((f) => f.data);
+  show(`Received ${describe(items)}`, data.length ? 'Save before you close this page.' : '', { state: 'done' });
+  unsaved = data.length > 0;
+  $('again').hidden = true;
+  const button = (label, plain, action) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label, className: plain ? 'go plain' : 'go' });
+    b.onclick = () => action(b);
+    return b;
+  };
+  const parts = [];
+  for (const item of items.filter((f) => f.isText)) {
+    const card = Object.assign(document.createElement('div'), { className: 'card' });
+    card.append(Object.assign(document.createElement('div'), { id: 'got', textContent: item.text }));
+    parts.push(card, button('Copy text', data.length > 0, async (b) => {
+      try {
+        await navigator.clipboard.writeText(item.text);
+        b.textContent = 'Copied';
+      } catch {
+        getSelection().selectAllChildren(card);
+        b.textContent = 'Selected. Copy it from the menu';
+      }
+      setTimeout(() => (b.textContent = 'Copy text'), 2500);
+    }));
+  }
+  if (data.length) {
+    const list = Object.assign(document.createElement('ul'), { className: 'card' });
+    list.append(...data.map((file) => {
+      const row = document.createElement('li');
+      const save = Object.assign(document.createElement('button'), { type: 'button', className: 'x save', textContent: 'Save' });
+      save.style.cssText = 'width:auto;font-size:16px;margin:0';
+      save.setAttribute('aria-label', `Save ${file.name}`);
+      save.onclick = () => {
+        saveFile(file);
+        if (data.length === 1) unsaved = false;
+      };
+      row.append(Object.assign(document.createElement('span'), { className: 'name', textContent: file.name }),
+        Object.assign(document.createElement('span'), { className: 'size', textContent: formatBytes(file.size) }), save);
+      return row;
+    }));
+    parts.push(list);
+    if (data.length > 1) {
+      parts.push(button('Save all', false, async () => {
+        for (const file of data) {
+          saveFile(file);
+          await sleep(400); // browsers drop downloads that start together
+        }
+        unsaved = false;
+      }));
+    }
+    if (navigator.canShare?.({ files: data })) {
+      const photos = data.every((f) => /^(image|video)/.test(f.type));
+      parts.push(button(photos ? 'Share or save to Photos' : 'Share', true, () =>
+        navigator.share({ files: data }).then(() => (unsaved = false)).catch(() => {})));
+    }
+  }
+  $('received').replaceChildren(...parts);
+  $('received').hidden = false;
+}
+
+/** Holds the screen on: phones pause pages when it turns off. */
+function keepAwake() {
+  let screen = null;
+  const ask = async () => {
+    if (active && document.visibilityState === 'visible') {
+      screen = await navigator.wakeLock?.request('screen').catch(() => null);
+    }
+  };
+  ask();
+  document.addEventListener('visibilitychange', ask);
+  return () => {
+    document.removeEventListener('visibilitychange', ask);
+    screen?.release().catch(() => {});
+  };
+}
+
+function showFailure(e) {
+  console.error(e);
+  try {
+    if (active && !active.gone && active.channel?.readyState === 'open') active.tell({ t: 'cancel' });
+  } catch { /* already gone */ }
+  show(e instanceof Problem ? e.message : 'Something went wrong. Please try again.',
+    active && !active.cancelled
+      ? `${e instanceof NoLink ? localNetworkHelp() : ''}Details: ${active.summary()}` : '', { state: 'bad' });
+}
+
+async function receive() {
+  if (active) return;
+  show('Connecting…', 'Looking for the other device');
+  const peer = active = new Peer(getCode, { receiving: true });
+  const sleepAgain = keepAwake();
+  try {
+    await peer.connect();
+    show('Connected', 'Waiting for the details…');
+    let shown = 0;
+    const items = await receiveAll(peer, (from, offered, total, answer) => {
+      const names = offered.map((f) => (f.isText ? 'Text' : f.name));
+      show(`${from} wants to send you ${describe(offered)}`,
+        `${names.slice(0, 8).join('\n')}${names.length > 8 ? `\nand ${names.length - 8} more` : ''}\n${formatBytes(total)}`);
+      $('cancel').hidden = true;
+      $('accept').hidden = $('decline').hidden = false;
+      $('accept').onclick = () => answer(true);
+      $('decline').onclick = () => answer(false);
+    }, (item, done, total) => {
+      const now = performance.now();
+      if (now - shown < 150 && done < total) return;
+      shown = now;
+      show(`Receiving ${item.isText ? 'text' : item.name}`, `${formatBytes(done)} of ${formatBytes(total)}`,
+        { fraction: total ? done / total : 1 });
+    });
+    if (items) {
+      showReceived(items);
+    } else {
+      show('Declined', 'Nothing was downloaded.', { state: 'done' });
+      $('again').hidden = true;
+    }
+  } catch (e) {
+    showFailure(e);
+  } finally {
+    active = null;
+    sleepAgain();
+    peer.close();
+  }
 }
 
 async function start() {
@@ -557,19 +787,12 @@ async function start() {
   const sending = outgoing();
   if (active || !code || !sending.length) return;
   const total = sending.reduce((n, f) => n + f.size, 0);
-  let screen = null;
-  // Phones pause pages when the screen turns off.
-  const stayAwake = async () => {
-    if (active && document.visibilityState === 'visible') {
-      screen = await navigator.wakeLock?.request('screen').catch(() => null);
-    }
-  };
+  let sleepAgain = () => {};
   show('Connecting…', `Looking for ${code}`);
   try {
     active = new Peer(code);
     const peer = active;
-    stayAwake();
-    document.addEventListener('visibilitychange', stayAwake);
+    sleepAgain = keepAwake();
     await peer.connect();
     show('Waiting for them to accept…', `${describe(sending)}, ${formatBytes(total)}`);
     let shown = 0, marks = [];
@@ -592,24 +815,25 @@ async function start() {
     $('code').value = '';
     history.replaceState(null, '', location.pathname);
   } catch (e) {
-    console.error(e);
-    try {
-      if (active && !active.gone && active.channel?.readyState === 'open') active.tell({ t: 'cancel' });
-    } catch { /* already gone */ }
-    show(e instanceof Problem ? e.message : 'Something went wrong. Please try again.',
-      active && !active.cancelled
-        ? `${e instanceof NoLink ? localNetworkHelp() : ''}Details: ${active.summary()}` : '', { state: 'bad' });
+    showFailure(e);
   } finally {
     const peer = active;
     active = null;
-    document.removeEventListener('visibilitychange', stayAwake);
-    screen?.release().catch(() => {});
+    sleepAgain();
     peer?.close();
   }
 }
 
 function readLink() {
-  const code = normalizeCode(decodeURIComponent(location.hash.slice(1)));
+  const link = decodeURIComponent(location.hash.slice(1));
+  if (active) return;
+  getCode = link.startsWith('get=') ? normalizeCode(link.slice(4)) : null;
+  $('heading').textContent = getCode ? 'Receive files or text' : 'Send files or text';
+  if (getCode) {
+    receive();
+    return;
+  }
+  const code = normalizeCode(link);
   if (code && !active) {
     $('code').value = code;
     $('hint').textContent = 'Filled in from the link you opened.';
@@ -640,6 +864,7 @@ $('cancel').onclick = () => {
   }
 };
 $('again').onclick = () => {
+  if (getCode) return receive();
   $('status').hidden = true;
   $('form').hidden = false;
   render();
@@ -652,12 +877,13 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
   });
 }
 addEventListener('beforeunload', (e) => {
-  if (active) e.preventDefault();
+  if (active || unsaved) e.preventDefault();
 });
 addEventListener('hashchange', readLink);
-readLink();
 render();
-if (!window.RTCPeerConnection || !window.crypto?.subtle) {
+if (window.RTCPeerConnection && window.crypto?.subtle) {
+  readLink();
+} else {
   show('This browser cannot send files directly. Try a current version of Chrome, Safari, Edge or Firefox.', '', { state: 'bad' });
   $('again').hidden = true;
 }

@@ -27,6 +27,10 @@ web browser: scan the QR code on the Receive screen, or open
 type the code. Files still go straight to the receiver. The page is in
 [`docs/`](docs/) and served by GitHub Pages.
 
+It works the other way round too: choose files or text on the Send screen,
+press **Show QR code**, and scan it with a phone. Browsers can take up to
+500 MB at a time; between two Phyle apps there is no limit.
+
 ## Download (Windows, 64-bit)
 
 **[Download Phyle for Windows](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-windows-x64.zip)**,

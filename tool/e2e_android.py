@@ -168,6 +168,7 @@ def text_round_trip():
     shot("9-text-received")
     tap(find(r"^\s*Copy\s*$"))
     print("PASS text: web -> phone")
+    time.sleep(12)  # Android covers the Send tab with its own preview of the copy
     received = f"{OUT}/received"
     code = "TEST-" + str(int.from_bytes(os.urandom(2), "big") % 9000 + 1000)
     p = peer("receive", code, received)
@@ -250,6 +251,40 @@ def web_to_phone(browser_name):
     print(f"PASS {browser_name} -> phone: {names} identical")
 
 
+def phone_to_web():
+    """The QR code on the phone's Send screen, opened in a browser. Runs
+    last: the file and text of the earlier steps are still waiting to go."""
+    for _ in range(8):
+        show = find(r"^\s*Show QR code\s*$", 2, required=False)
+        if show and show.y < 1900:
+            break
+        adb("shell", "input", "swipe", "540", "1500", "540", "800", "300")
+        time.sleep(1)
+    tap(show)
+    code = None
+    for _ in range(5):
+        seen = " ".join(n.text for n in nodes())
+        if m := re.search(r"#get=([A-Z]{4}-\d{4})", seen):
+            code = m[1]
+            break
+        adb("shell", "input", "swipe", "540", "1500", "540", "900", "300")
+        time.sleep(1)
+    assert code, "no link on screen"
+    shot("11-share")
+    with web_page("chromium") as (page, url):
+        page.goto(f"{url}#get={code}")
+        page.click("#accept", timeout=60000)
+        page.wait_for_selector("text=Received 1 file and text", timeout=120000)
+        assert "second line" in page.text_content("#got")
+        with page.expect_download() as download:
+            page.click(".save")
+        download.value.save_as(f"{OUT}/web-got.bin")
+        page.screenshot(path=f"{OUT}/web-received.png")
+    find(r"Sent 1 file and text", 30)
+    assert sha(open(f"{OUT}/web-got.bin", "rb").read()) == sha(open(f"{OUT}/phone-file.bin", "rb").read())
+    print("PASS phone -> web browser: file identical, and the text")
+
+
 def screen_starts():
     # Every start of the app's screen logs this once.
     return adb("logcat", "-d", check=False).count("Using the Impeller rendering backend")
@@ -285,6 +320,7 @@ try:
         "desktop to phone": desktop_to_phone,
         "phone to desktop": phone_to_desktop,
         "text round trip": text_round_trip,
+        "phone to web": phone_to_web,
     }
     for name, step in steps.items():
         try:

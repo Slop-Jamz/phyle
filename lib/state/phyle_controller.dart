@@ -55,6 +55,10 @@ class PhyleController extends ChangeNotifier {
   StreamSubscription<JsonSocketChannel>? _lanPeerSub;
   JsonSocketChannel? _relayHost;
 
+  // Sending to a web browser: the code in the QR code on the Send screen.
+  String? shareCode;
+  JsonSocketChannel? _shareHost;
+
   // Active session (either direction)
   SessionPhase phase = SessionPhase.idle;
   TransferProgress? progress;
@@ -280,10 +284,63 @@ class PhyleController extends ChangeNotifier {
     );
   }
 
+  /// Waits for a web browser to open the link with [shareCode], then sends
+  /// what [outgoing] returns at that moment.
+  Future<void> shareWithBrowser(List<QueuedFile> Function() outgoing) async {
+    await stopSharing();
+    final code = shareCode = RoomCode.generate();
+    final host = _shareHost = AutoSignaling.host(code);
+    notifyListeners();
+    unawaited(
+      host.peerJoined
+          .then((_) async {
+            if (!identical(host, _shareHost)) return;
+            _shareHost = null;
+            shareCode = null;
+            final files = outgoing();
+            final busy =
+                phase == SessionPhase.connecting ||
+                phase == SessionPhase.transferring;
+            if (busy || !fitsBrowser(files)) {
+              await host.close();
+              notifyListeners();
+              if (busy) return; // Leave the running transfer's status alone.
+              phase = SessionPhase.error;
+              errorMessage = 'Could not send. Show a new QR code to try again.';
+              notifyListeners();
+              return;
+            }
+            await _send(
+              files: files,
+              peerName: 'a web browser',
+              connect: () async => host,
+              open: PeerSession.connectAsReceiver,
+            );
+          })
+          .catchError((_) {}),
+    );
+  }
+
+  static bool fitsBrowser(List<QueuedFile> files) =>
+      files.isNotEmpty &&
+      files.fold<int>(0, (sum, f) => sum + f.size) <=
+          PhyleConfig.maxBrowserBytes;
+
+  Future<void> stopSharing() async {
+    final host = _shareHost;
+    _shareHost = null;
+    shareCode = null;
+    notifyListeners();
+    await host?.close();
+  }
+
   Future<void> _send({
     required List<QueuedFile> files,
     required String peerName,
     required Future<JsonSocketChannel> Function() connect,
+    // The browser always makes the WebRTC offer, whichever way files go.
+    Future<PeerSession> Function(SignalingChannel) open =
+        PeerSession.connectAsSender,
   }) async {
     if (_activeSession != null || files.isEmpty) return;
     phase = SessionPhase.connecting;
@@ -296,7 +353,7 @@ class PhyleController extends ChangeNotifier {
 
     try {
       final signaling = await connect();
-      final session = await PeerSession.connectAsSender(signaling);
+      final session = await open(signaling);
       _activeSession = session;
       phase = SessionPhase.transferring;
       statusMessage = 'Waiting for the other device to accept…';
@@ -369,6 +426,7 @@ class PhyleController extends ChangeNotifier {
   @override
   void dispose() {
     unawaited(_nearbySub.cancel());
+    unawaited(_shareHost?.close());
     unawaited(stopReceiving());
     unawaited(_discovery.dispose());
     super.dispose();
