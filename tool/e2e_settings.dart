@@ -50,7 +50,7 @@ class _Picker extends FilePicker {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  Timer(const Duration(minutes: 5), () => finish('FAIL took too long'));
+  Timer(const Duration(minutes: 9), () => finish('FAIL took too long'));
   try {
     await run();
     finish();
@@ -81,11 +81,17 @@ Future<void> run() async {
   runApp(PhyleApp(controller: app));
   final ui = LiveWidgetController(WidgetsBinding.instance);
 
-  Future<void> pause([int ms = 400]) =>
-      Future<void>.delayed(Duration(milliseconds: ms));
+  /// Also until the screen has caught up, which takes seconds on a Mac
+  /// without a graphics card.
+  Future<void> pause([int ms = 400]) async {
+    await Future<void>.delayed(Duration(milliseconds: ms));
+    for (var i = 0; i < 3; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
 
   Future<void> until(String what, bool Function() ready) async {
-    final end = DateTime.now().add(const Duration(seconds: 25));
+    final end = DateTime.now().add(const Duration(seconds: 60));
     while (!ready()) {
       if (DateTime.now().isAfter(end)) throw StateError('no $what');
       await pause(50);

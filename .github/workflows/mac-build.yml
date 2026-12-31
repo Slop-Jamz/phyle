@@ -70,7 +70,7 @@ jobs:
           ~/pw/bin/pip install -q playwright
           ~/pw/bin/playwright install chromium > /dev/null
       - name: Open the app and transfer files
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: tool/e2e_mac.sh
       - uses: actions/upload-artifact@v4
         if: always()
