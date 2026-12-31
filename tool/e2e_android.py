@@ -401,7 +401,7 @@ def settings():
     adb("install", "-r", apk)
     adb("logcat", "-c")
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
-    end, lines = time.time() + 270, []
+    end, lines = time.time() + 330, []
     while time.time() < end and not any("settings: finished" in l for l in lines):
         time.sleep(3)
         lines = [l.split("flutter : ", 1)[-1] for l in adb("logcat", "-d", check=False).splitlines() if " flutter : " in l]

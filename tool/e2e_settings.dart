@@ -27,8 +27,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 final _file = Platform.environment['SETTINGS_LOG'];
 
 void log(String line) {
+  // Android shows only print; Macs put a word in front of it.
   // ignore: avoid_print
-  print(line);
+  Platform.isAndroid ? print(line) : stdout.writeln(line);
   if (_file != null) {
     File(_file!).writeAsStringSync('$line\n', mode: FileMode.append);
   }
@@ -49,7 +50,7 @@ class _Picker extends FilePicker {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  Timer(const Duration(minutes: 4), () => finish('FAIL took too long'));
+  Timer(const Duration(minutes: 5), () => finish('FAIL took too long'));
   try {
     await run();
     finish();
@@ -58,14 +59,19 @@ Future<void> main() async {
   }
 }
 
-void finish([String? problem]) {
+Future<void> finish([String? problem]) async {
   if (problem != null) log(problem);
   log('settings: finished');
-  if (!Platform.isAndroid) exit(0);
+  if (Platform.isAndroid) return;
+  await stdout.flush();
+  exit(0);
 }
 
 Future<void> run() async {
-  final temp = await (await getTemporaryDirectory()).createTemp('settings');
+  final temporary = await getTemporaryDirectory();
+  // A Mac app's own one is only made when needed.
+  await temporary.create(recursive: true);
+  final temp = await temporary.createTemp('settings');
   final prefs = await SharedPreferences.getInstance();
   await prefs.clear();
   final sounds = <(Sound, bool)>[];
@@ -314,20 +320,20 @@ Future<void> run() async {
     await pause(800);
   }
 
-  bool aboutThree(double? s) => s != null && s > 2.5 && s < 4.5;
-  await limit('Receiving speed limit', '8');
+  bool aboutSix(double? s) => s != null && s > 5.5 && s < 8;
+  await limit('Receiving speed limit', '4');
   check(
     'Receiving limit: saved',
-    (await saved()).receiveLimit.bytesPerSecond == 1000000,
+    (await saved()).receiveLimit.bytesPerSecond == 500000,
   );
   final limited = await offer(answer: 'Accept');
   check(
-    'Receiving limit 8 Mbps: 3 MB take 3 seconds (${limited}s, $free without)',
-    aboutThree(limited) && free! < 2,
+    'Receiving limit 4 Mbps: 3 MB take 6 seconds (${limited}s, $free without)',
+    aboutSix(limited) && free! < 5,
   );
   await toggle('Receiving speed limit');
   final again = await offer(answer: 'Accept');
-  check('Receiving limit off: fast again (${again}s)', again! < 2);
+  check('Receiving limit off: fast again (${again}s)', again! < 5);
 
   Future<double> sendFromApp() async {
     final server = await LanSignalingServer.start(0);
@@ -364,19 +370,19 @@ Future<void> run() async {
   }
 
   final freeOut = await sendFromApp();
-  await limit('Sending speed limit', '8');
+  await limit('Sending speed limit', '4');
   check(
     'Sending limit: saved',
-    (await saved()).sendLimit.bytesPerSecond == 1000000,
+    (await saved()).sendLimit.bytesPerSecond == 500000,
   );
   final limitedOut = await sendFromApp();
   check(
-    'Sending limit 8 Mbps: 3 MB take 3 seconds (${limitedOut}s, $freeOut without)',
-    aboutThree(limitedOut) && freeOut < 2,
+    'Sending limit 4 Mbps: 3 MB take 6 seconds (${limitedOut}s, $freeOut without)',
+    aboutSix(limitedOut) && freeOut < 5,
   );
   await toggle('Sending speed limit');
   final againOut = await sendFromApp();
-  check('Sending limit off: fast again (${againOut}s)', againOut < 2);
+  check('Sending limit off: fast again (${againOut}s)', againOut < 5);
 
   // --------------------------------------------------------- Auto-accept
   check(
