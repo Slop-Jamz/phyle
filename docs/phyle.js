@@ -13,6 +13,7 @@ const BROKERS = [
 const ICE_SERVERS = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 ];
+const MAX_TEXT = 1024 * 1024; // longer text arrives as a file
 const MAX_CHUNK = 256 * 1024;
 const HIGH_WATER = 8 * 1024 * 1024;
 const LOW_WATER = 2 * 1024 * 1024;
@@ -23,6 +24,9 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** An error whose message is meant for the person using the page. */
 class Problem extends Error {}
+
+/** The devices found each other, but no direct link opened. */
+class NoLink extends Problem {}
 
 function normalizeCode(input) {
   const cleaned = input.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -248,6 +252,29 @@ class Peer {
     };
   }
 
+  /** Keeps count of how far the direct link gets, and whether this browser
+   *  may use the local network. Counts only, never addresses. */
+  async observe() {
+    try {
+      const rows = [...(await this.pc.getStats()).values()];
+      const pairs = rows.filter((r) => r.type === 'candidate-pair');
+      if (pairs.length) {
+        const sum = (key) => pairs.reduce((n, p) => n + (p[key] || 0), 0);
+        this.checks = `${pairs.length} routes, sent ${sum('requestsSent')}, heard ${
+          sum('requestsReceived') + sum('responsesReceived')}`;
+      }
+    } catch { /* not supported */ }
+    if (this.local) return;
+    // Browsers disagree on the name; unknown ones throw.
+    for (const name of ['local-network', 'local-network-access']) {
+      try {
+        this.local = (await navigator.permissions.query({ name })).state;
+        break;
+      } catch { /* try the next */ }
+    }
+    this.local ||= 'unknown';
+  }
+
   /** What to report when this fails. Holds no addresses and no code. */
   summary() {
     const kinds = (sdp) => {
@@ -263,6 +290,9 @@ class Peer {
       `ours: ${kinds(this.pc.localDescription?.sdp)}`,
       `theirs: ${kinds(this.pc.remoteDescription?.sdp)}`,
       `link ${this.pc.iceConnectionState}`,
+      `checks: ${this.checks || 'none'}`,
+      `local access: ${this.local || 'unknown'}`,
+      `Android ${/Android (\d+)/.exec(navigator.userAgent)?.[1] || 'no'}`,
       `other device: ${this.findings}`,
     ].join(' · ');
   }
@@ -339,11 +369,15 @@ class Peer {
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
     this.meeting.send({ t: 'offer', sdp: offer.sdp });
+    this.observer = setInterval(() => this.observe(), 1000);
     try {
       await this.until(() => channel.readyState === 'open', 45000, () => '');
     } catch (e) {
       if (this.cancelled) throw e;
-      throw new Problem('Could not connect directly to the other device. Some networks block this. Try a different Wi-Fi or mobile data.');
+      await this.observe();
+      throw new NoLink('Could not connect directly to the other device. Some networks block this. Try a different Wi-Fi or mobile data.');
+    } finally {
+      clearInterval(this.observer);
     }
     this.chunk = Math.min(MAX_CHUNK, this.pc.sctp?.maxMessageSize || 65536);
   }
@@ -377,6 +411,17 @@ class Peer {
   }
 }
 
+/** Android can keep a browser away from devices on the same Wi-Fi. The page
+ *  cannot tell for sure, so this is advice for when the link failed. */
+function localNetworkHelp(ua = navigator.userAgent) {
+  if (!/Android/.test(ua)) return '';
+  const browser = /Firefox/.test(ua) ? 'Firefox' : /SamsungBrowser/.test(ua) ? 'Samsung Internet'
+    : /EdgA/.test(ua) ? 'Edge' : /OPR/.test(ua) ? 'Opera' : /Chrome/.test(ua) ? 'Chrome' : 'your browser';
+  return `On the same Wi-Fi as the other device? Android may be keeping ${browser} away from it. `
+    + `Open Settings → Apps → ${browser} → Permissions and allow "Nearby devices" or "Local network". `
+    + 'If the browser itself asks about local devices, tap Allow. Then try again.\n\n';
+}
+
 function deviceName() {
   const ua = navigator.userAgent;
   const kind = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad'
@@ -389,7 +434,10 @@ function deviceName() {
 async function sendAll(peer, files, onProgress) {
   peer.tell({
     t: 'offer', from: deviceName(),
-    files: files.map((f) => ({ name: f.name, size: f.size })),
+    files: files.map((f) => ({
+      name: f.name, size: f.size,
+      ...(f.isText && f.size <= MAX_TEXT ? { text: true } : {}),
+    })),
   });
   const answer = await peer.reply(10 * 60 * 1000);
   if (answer.t === 'decline') throw new Problem('The other device declined the files.');
@@ -447,7 +495,21 @@ function formatBytes(n) {
   return `${n.toFixed(n >= 100 ? 0 : 1)} ${['KB', 'MB', 'GB', 'TB'][unit]}`;
 }
 
-const countFiles = (n) => `${n} file${n === 1 ? '' : 's'}`;
+/** "2 files", "text" or "1 file and text". */
+function describe(items) {
+  const texts = items.filter((f) => f.isText).length;
+  const count = items.length - texts;
+  return [count ? `${count} file${count === 1 ? '' : 's'}` : '', texts ? 'text' : '']
+    .filter(Boolean).join(' and ');
+}
+
+/** The chosen files, plus what is in the text box. */
+function outgoing() {
+  if (!$('text').value.trim()) return [...files];
+  const text = new File([$('text').value], 'Text.txt', { type: 'text/plain' });
+  text.isText = true;
+  return [...files, text];
+}
 
 function render() {
   $('list').hidden = !files.length;
@@ -464,8 +526,9 @@ function render() {
     row.append(name, size, remove);
     return row;
   }));
-  $('send').disabled = !files.length || !normalizeCode($('code').value);
-  $('send').textContent = files.length ? `Send ${countFiles(files.length)}` : 'Send';
+  const items = outgoing();
+  $('send').disabled = !items.length || !normalizeCode($('code').value);
+  $('send').textContent = `Send ${describe(items)}`.trim();
 }
 
 function addFiles(list) {
@@ -491,8 +554,8 @@ function show(title, detail = '', { fraction = null, state = 'busy' } = {}) {
 
 async function start() {
   const code = normalizeCode($('code').value);
-  if (active || !code || !files.length) return;
-  const sending = [...files];
+  const sending = outgoing();
+  if (active || !code || !sending.length) return;
   const total = sending.reduce((n, f) => n + f.size, 0);
   let screen = null;
   // Phones pause pages when the screen turns off.
@@ -508,7 +571,7 @@ async function start() {
     stayAwake();
     document.addEventListener('visibilitychange', stayAwake);
     await peer.connect();
-    show('Waiting for them to accept…', `${countFiles(sending.length)}, ${formatBytes(total)}`);
+    show('Waiting for them to accept…', `${describe(sending)}, ${formatBytes(total)}`);
     let shown = 0, marks = [];
     await sendAll(peer, sending, (index, done) => {
       const now = performance.now();
@@ -518,13 +581,14 @@ async function start() {
       marks = marks.filter(([at]) => now - at < 3000);
       const [at, bytes] = marks[0];
       const speed = now > at ? (done - bytes) / (now - at) * 1000 : 0;
-      show(`Sending ${sending[index].name}`,
+      show(`Sending ${sending[index].isText ? 'text' : sending[index].name}`,
         `${formatBytes(done)} of ${formatBytes(total)}${speed > 0 ? ` · ${formatBytes(speed)}/s` : ''}`,
         { fraction: total ? done / total : 1 });
     });
-    show(`Sent ${countFiles(sending.length)}`,
-      'They arrived safely. To send more, use the new code on the other device.', { state: 'done' });
+    show(`Sent ${describe(sending)}`,
+      'Everything arrived safely. To send more, use the new code on the other device.', { state: 'done' });
     files = [];
+    $('text').value = '';
     $('code').value = '';
     history.replaceState(null, '', location.pathname);
   } catch (e) {
@@ -533,7 +597,8 @@ async function start() {
       if (active && !active.gone && active.channel?.readyState === 'open') active.tell({ t: 'cancel' });
     } catch { /* already gone */ }
     show(e instanceof Problem ? e.message : 'Something went wrong. Please try again.',
-      active && !active.cancelled ? `Details: ${active.summary()}` : '', { state: 'bad' });
+      active && !active.cancelled
+        ? `${e instanceof NoLink ? localNetworkHelp() : ''}Details: ${active.summary()}` : '', { state: 'bad' });
   } finally {
     const peer = active;
     active = null;
@@ -559,6 +624,7 @@ $('picker').onchange = () => {
   addFiles($('picker').files);
   $('picker').value = '';
 };
+$('text').oninput = render;
 $('code').oninput = () => {
   $('hint').textContent = "It's on the Receive screen in Phyle.";
   render();

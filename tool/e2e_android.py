@@ -2,7 +2,7 @@
 
 Usage: e2e_android.py <apk> <desktop peer executable> <output folder>
 """
-import hashlib, os, re, subprocess, sys, time
+import contextlib, hashlib, os, re, subprocess, sys, time
 import xml.etree.ElementTree as ET
 
 APK, PEER, OUT = sys.argv[1:4]
@@ -112,23 +112,9 @@ def phone_to_desktop():
         tap(find(r"^\s*Downloads\s*$"))
     shot("5-picker")
     tap(find(r"^\s*phone-file\.bin\s*$"))  # not its "Preview" button
-    find(r"Files go directly", 30)
+    find(r"Files and text go directly", 30)
     find(r"phone-file\.bin", 30)
-    for _ in range(4):
-        field = next((n for n in nodes() if n.cls == "android.widget.EditText"), None)
-        if field and field.h > 40:
-            break
-        adb("shell", "input", "swipe", "540", "1500", "540", "900", "300")
-        time.sleep(1)
-    tap(field)
-    adb("shell", "input", "text", code.replace("-", ""))
-    time.sleep(1)
-    seen = nodes()
-    field = next(n for n in seen if n.cls == "android.widget.EditText")
-    button = min((n for n in seen if re.search(r"^\s*Send\s*$", n.text) and n.clickable), key=lambda n: abs(n.y - field.y))
-    assert button.enabled, "Send is disabled"
-    shot("6-code-typed")
-    tap(button)
+    send_with_code(code)
     find(r"Sent 1 file", 120)
     shot("7-sent")
     if p.wait(30):
@@ -138,22 +124,81 @@ def phone_to_desktop():
     print(f"PASS phone -> desktop: {len(got)} bytes identical")
 
 
-def web_to_phone(browser_name):
-    """Someone without the app: the web page in docs/, in a real browser."""
+def code_field(seen):
+    """The box for the code, which is below its heading; not the text box."""
+    heading = next((n for n in seen if "Send with a code" in n.text), None)
+    return heading and next((n for n in seen if n.cls == "android.widget.EditText" and n.y > heading.y and n.h > 40), None)
+
+
+def send_with_code(code):
+    for _ in range(5):
+        field = code_field(nodes())
+        if field:
+            break
+        adb("shell", "input", "swipe", "540", "1500", "540", "900", "300")
+        time.sleep(1)
+    tap(field)
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    adb("shell", "input", "keyevent", *["KEYCODE_DEL"] * 10)
+    adb("shell", "input", "text", code.replace("-", ""))
+    time.sleep(1)
+    seen = nodes()
+    field = code_field(seen)
+    button = min((n for n in seen if re.search(r"^\s*Send\s*$", n.text) and n.clickable), key=lambda n: abs(n.y - field.y))
+    assert button.enabled, "Send is disabled"
+    shot("6-code-typed")
+    tap(button)
+
+
+def text_round_trip():
+    """Web page -> phone -> Copy -> Paste -> desktop."""
+    import json
+    text = "Hello caf\u00e9 https://example.com/?a=1&b=2\nsecond line"
+    tap(find(r"^\s*Receive\nTab"))
+    code = re.search(r"[A-Z]{4}-\d{4}", find(r"[A-Z]{4}-\d{4}").text)[0]
+    with web_page("chromium") as (page, url):
+        page.goto(f"{url}#{code}")
+        page.fill("#text", text)
+        page.click("#send")
+        find(r"wants to send you text", 60)
+        shot("8-text-offer")
+        tap(find(r"^\s*Accept\s*$"))
+        page.wait_for_selector("text=Sent text", timeout=60000)
+    find(r"second line", 30)
+    shot("9-text-received")
+    tap(find(r"^\s*Copy\s*$"))
+    print("PASS text: web -> phone")
+    time.sleep(12)  # Android covers the Send tab with its own preview of the copy
+    received = f"{OUT}/received"
+    code = "TEST-" + str(int.from_bytes(os.urandom(2), "big") % 9000 + 1000)
+    p = peer("receive", code, received)
+    tap(find(r"^\s*Send\nTab"))
+    for _ in range(3):
+        adb("shell", "input", "swipe", "540", "900", "540", "1700", "200")
+    tap(find(r"^\s*Paste\s*$"))
+    find(r"second line")
+    shot("10-text-pasted")
+    send_with_code(code)
+    find(r"Sent (1 file and )?text", 120)
+    if p.wait(30):
+        raise RuntimeError("desktop peer failed")
+    log = open(f"{OUT}/peer-receive.log").read()
+    line = next(l for l in log.splitlines() if l.startswith("peer: text "))
+    assert json.loads(line[len("peer: text "):]) == text, line
+    print("PASS text: phone -> desktop, pasted from the clipboard")
+
+
+@contextlib.contextmanager
+def web_page(browser_name):
+    """The web page in docs/, in a real browser."""
     import functools, http.server, threading
     from playwright.sync_api import sync_playwright
 
-    tap(find(r"^\s*Receive\nTab"))
-    code = re.search(r"[A-Z]{4}-\d{4}", find(r"[A-Z]{4}-\d{4}").text)[0]
     docs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=docs)
     handler.log_message = lambda *a: None
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    big, empty = os.urandom(SIZE), b""
-    names = [f"{browser_name} caf\u00e9.bin", f"{browser_name}-empty.txt"]
-    for name, data in zip(names, (big, empty)):
-        open(f"{OUT}/{name}", "wb").write(data)
     with sync_playwright() as p:
         # The emulator has a private network of its own, which mDNS cannot
         # cross. e2e_browser_lan.py covers browsers that hide their address.
@@ -167,7 +212,23 @@ def web_to_phone(browser_name):
         page = browser.new_page(viewport={"width": 390, "height": 844})
         page.on("console", lambda m: print("browser:", m.text))
         try:
-            page.goto(f"http://127.0.0.1:{server.server_port}/#{code}")
+            yield page, f"http://127.0.0.1:{server.server_port}/"
+        finally:
+            browser.close()
+            server.shutdown()
+
+
+def web_to_phone(browser_name):
+    """Someone without the app: the web page in docs/, in a real browser."""
+    tap(find(r"^\s*Receive\nTab"))
+    code = re.search(r"[A-Z]{4}-\d{4}", find(r"[A-Z]{4}-\d{4}").text)[0]
+    big, empty = os.urandom(SIZE), b""
+    names = [f"{browser_name} caf\u00e9.bin", f"{browser_name}-empty.txt"]
+    for name, data in zip(names, (big, empty)):
+        open(f"{OUT}/{name}", "wb").write(data)
+    with web_page(browser_name) as (page, url):
+        try:
+            page.goto(f"{url}#{code}")
             assert page.input_value("#code") == code
             page.set_input_files("#picker", [f"{OUT}/{n}" for n in names])
             page.click("#send")
@@ -184,7 +245,6 @@ def web_to_phone(browser_name):
             raise
         finally:
             page.screenshot(path=f"{OUT}/web-{browser_name}.png")
-            browser.close()
     for name, data in zip(names, (big, empty)):
         adb("pull", f"/sdcard/Download/Phyle/{name}", f"{OUT}/pulled")
         assert sha(open(f"{OUT}/pulled", "rb").read()) == sha(data), f"{name} differs"
@@ -225,6 +285,7 @@ try:
         "web firefox": lambda: web_to_phone("firefox"),
         "desktop to phone": desktop_to_phone,
         "phone to desktop": phone_to_desktop,
+        "text round trip": text_round_trip,
     }
     for name, step in steps.items():
         try:
