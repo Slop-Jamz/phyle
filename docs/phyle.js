@@ -248,6 +248,29 @@ class Peer {
     };
   }
 
+  /** Keeps count of how far the direct link gets, and whether this browser
+   *  may use the local network. Counts only, never addresses. */
+  async observe() {
+    try {
+      const rows = [...(await this.pc.getStats()).values()];
+      const pairs = rows.filter((r) => r.type === 'candidate-pair');
+      if (pairs.length) {
+        const sum = (key) => pairs.reduce((n, p) => n + (p[key] || 0), 0);
+        this.checks = `${pairs.length} routes, sent ${sum('requestsSent')}, heard ${
+          sum('requestsReceived') + sum('responsesReceived')}`;
+      }
+    } catch { /* not supported */ }
+    if (this.local) return;
+    // Browsers disagree on the name; unknown ones throw.
+    for (const name of ['local-network', 'local-network-access']) {
+      try {
+        this.local = (await navigator.permissions.query({ name })).state;
+        break;
+      } catch { /* try the next */ }
+    }
+    this.local ||= 'unknown';
+  }
+
   /** What to report when this fails. Holds no addresses and no code. */
   summary() {
     const kinds = (sdp) => {
@@ -263,6 +286,9 @@ class Peer {
       `ours: ${kinds(this.pc.localDescription?.sdp)}`,
       `theirs: ${kinds(this.pc.remoteDescription?.sdp)}`,
       `link ${this.pc.iceConnectionState}`,
+      `checks: ${this.checks || 'none'}`,
+      `local access: ${this.local || 'unknown'}`,
+      `Android ${/Android (\d+)/.exec(navigator.userAgent)?.[1] || 'no'}`,
       `other device: ${this.findings}`,
     ].join(' · ');
   }
@@ -339,11 +365,15 @@ class Peer {
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
     this.meeting.send({ t: 'offer', sdp: offer.sdp });
+    this.observer = setInterval(() => this.observe(), 1000);
     try {
       await this.until(() => channel.readyState === 'open', 45000, () => '');
     } catch (e) {
       if (this.cancelled) throw e;
+      await this.observe();
       throw new Problem('Could not connect directly to the other device. Some networks block this. Try a different Wi-Fi or mobile data.');
+    } finally {
+      clearInterval(this.observer);
     }
     this.chunk = Math.min(MAX_CHUNK, this.pc.sctp?.maxMessageSize || 65536);
   }
