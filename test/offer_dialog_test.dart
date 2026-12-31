@@ -8,6 +8,7 @@ import 'package:phyle/state/phyle_controller.dart';
 import 'package:phyle/state/settings.dart';
 import 'package:phyle/transfer/transfer_engine.dart';
 import 'package:phyle/ui/app.dart';
+import 'package:phyle/ui/code_boxes.dart';
 
 class _FakeController extends PhyleController {
   bool? answer;
@@ -68,7 +69,7 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       expect(controller.answer, isTrue);
       expect(find.text('Accept'), findsNothing);
-      expect(find.text('Drop files here, or tap to choose'), findsOneWidget);
+      expect(find.text('Drop files here, or click to choose'), findsOneWidget);
     }
   });
 
@@ -151,18 +152,31 @@ void main() {
     );
     final controller = _FakeController();
     await t.pumpWidget(PhyleApp(controller: controller));
-    await t.tap(find.byTooltip('Paste'));
+    await t.tap(find.text('Text'));
+    await t.pump();
+    await t.tap(find.text('Paste'));
     await t.pump();
     expect(find.text('from clipboard'), findsOneWidget);
-    await t.scrollUntilVisible(
-      find.text('ABCD-1234'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await t.enterText(find.byType(TextField).last, 'abcd1234');
+    // Nothing to press until it can be sent.
+    expect(find.bySubtype<FilledButton>().hitTestable(), findsNothing);
+    await t.tap(find.text('Code'));
     await t.pump();
-    await t.ensureVisible(find.text('Send').last);
-    await t.tap(find.widgetWithText(FilledButton, 'Send').last);
+    final code = find.descendant(
+      of: find.byType(CodeBoxes),
+      matching: find.byType(TextField),
+    );
+    await t.enterText(code, 'ab3');
+    await t.pump();
+    expect(find.text('Codes are 4 letters, then 4 numbers.'), findsOneWidget);
+    await t.enterText(code, 'abcd123');
+    await t.pump();
+    expect(find.text('1 more character to go'), findsOneWidget);
+    await t.testTextInput.receiveAction(TextInputAction.send);
+    expect(controller.sent, isNull);
+    await t.enterText(code, 'abcd1234');
+    await t.pump();
+    expect(find.text('Send text to ABCD-1234'), findsOneWidget);
+    await t.testTextInput.receiveAction(TextInputAction.send);
     await t.pump();
     expect(controller.sent!.single.isText, isTrue);
     expect(controller.sent!.single.size, 'from clipboard'.length);
@@ -174,14 +188,12 @@ void main() {
     addTearDown(t.view.reset);
     final controller = _FakeController();
     await t.pumpWidget(PhyleApp(controller: controller));
-    FilledButton button() => t.widget(
-      find.ancestor(
-        of: find.text('Show QR code'),
-        matching: find.bySubtype<FilledButton>(),
-      ),
-    );
-    expect(button().onPressed, isNull);
-    expect(find.text('Choose files or type text first.'), findsOneWidget);
+    await t.tap(find.text('Browser'));
+    await t.pump();
+    expect(find.text('Show QR code'), findsNothing);
+    expect(find.text('Choose files to send first.'), findsOneWidget);
+    await t.tap(find.text('Text'));
+    await t.pump();
     await t.enterText(find.byType(TextField).first, 'hi');
     await t.pump();
     await t.tap(find.text('Show QR code'));
@@ -278,6 +290,85 @@ void main() {
     expect(controller.settings.trusts('k'), isFalse);
   });
 
+  testWidgets('a nearby device is picked, and forgotten when it leaves', (
+    t,
+  ) async {
+    final controller = _FakeController();
+    const phone = NearbyDevice(
+      name: 'My phone',
+      host: 'h',
+      port: 1,
+      platform: 'android',
+    );
+    await t.pumpWidget(PhyleApp(controller: controller));
+    expect(find.text('Searching for nearby devices…'), findsOneWidget);
+    await t.tap(find.text('Text'));
+    await t.pump();
+    await t.enterText(find.byType(TextField).first, 'hi');
+    controller.nearbyDevices = [phone];
+    controller.setOffer(null);
+    await t.pump();
+    expect(find.text('Android · Ready to receive'), findsOneWidget);
+    await t.ensureVisible(find.text('My phone'));
+    await t.pump();
+    await t.tap(find.text('My phone'));
+    await t.pump();
+    expect(find.text('Send text to My phone'), findsOneWidget);
+    controller.nearbyDevices = [];
+    controller.setOffer(null);
+    await t.pump();
+    expect(find.text('Send text to My phone'), findsNothing);
+  });
+
+  testWidgets('a transfer covers a desktop window, and can be hidden', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1100, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final controller = _FakeController()
+      ..phase = SessionPhase.transferring
+      ..transfer = const TransferInfo(
+        sending: true,
+        peer: 'My phone',
+        summary: '1 file · 10 B',
+      )
+      ..progress = const TransferProgress(
+        peerName: 'My phone',
+        fileName: 'a.txt',
+        fileIndex: 0,
+        fileCount: 1,
+        bytesDone: 5,
+        bytesTotal: 10,
+        bytesPerSecond: 1,
+      );
+    await t.pumpWidget(PhyleApp(controller: controller));
+    expect(find.text('Sending to My phone'), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget);
+    await t.tap(find.text('Hide'));
+    await t.pump();
+    expect(find.text('Sending to My phone'), findsNothing);
+    await t.tap(find.text('Show'));
+    await t.pump();
+    controller
+      ..phase = SessionPhase.done
+      ..statusMessage = 'Sent 1 file to My phone.'
+      ..setOffer(null);
+    await t.pump();
+    expect(find.text('Sent 1 file to My phone.'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    expect(find.text('Sent 1 file to My phone.'), findsNothing);
+    // A phone keeps the strip above its tabs instead.
+    t.view.physicalSize = const Size(390, 800);
+    controller
+      ..phase = SessionPhase.transferring
+      ..setOffer(null);
+    await t.pump();
+    expect(find.text('Sending to My phone'), findsNothing);
+    expect(find.text('a.txt'), findsOneWidget);
+  });
+
   testWidgets('files, folders and text handed over are ready to send', (
     t,
   ) async {
@@ -310,6 +401,8 @@ void main() {
     }
     expect(find.text('Trip (2 files)'), findsOneWidget);
     expect(find.text('c.txt'), findsOneWidget);
+    await t.tap(find.text('Browser'));
+    await t.pump();
     await t.tap(find.text('Show QR code'));
     await t.pump();
     final out = controller.shared!();
@@ -318,7 +411,13 @@ void main() {
       'Trip/b.txt',
       null,
     });
-    expect(out.last.isText, isTrue);
+    // What is on screen is what goes.
+    expect(out.any((f) => f.isText), isFalse);
+    await t.tap(find.text('Text'));
+    await t.pump();
+    expect(controller.shared!().single.isText, isTrue);
+    await t.tap(find.text('Files'));
+    await t.pump();
     await t.tap(find.byTooltip('Remove').last);
     await t.pump();
     expect(find.text('c.txt'), findsNothing);
@@ -339,10 +438,12 @@ void main() {
       saveLocation: SaveLocation(label: 'a', path: '/a', token: 't'),
       sounds: false,
       receiveLimit: SpeedLimit(mbps: 7, on: true),
+      look: Look.dark,
     );
     final read = Settings.decode(settings.encode());
     expect(read.encode(), settings.encode());
     expect(read.receiveLimit.bytesPerSecond, 875000);
+    expect(read.look, Look.dark);
     expect(read.sendLimit.bytesPerSecond, isNull);
     expect(Settings.decode('{"sounds":3}').sounds, isTrue);
     expect(Settings.decode(null).saveLocation, isNull);
@@ -366,6 +467,6 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     await t.pump(const Duration(seconds: 1));
     expect(find.text('Accept'), findsNothing);
-    expect(find.text('Drop files here, or tap to choose'), findsOneWidget);
+    expect(find.text('Drop files here, or click to choose'), findsOneWidget);
   });
 }

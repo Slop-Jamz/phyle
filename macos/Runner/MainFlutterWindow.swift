@@ -29,6 +29,11 @@ class MainFlutterWindow: NSWindow {
         case "playSound":
           self?.sound = NSSound(data: (call.arguments as! FlutterStandardTypedData).data)
           result(self?.sound?.play() ?? false)
+        case "reveal":
+          NSWorkspace.shared.activateFileViewerSelecting([
+            URL(fileURLWithPath: call.arguments as! String)
+          ])
+          result(nil)
         default:
           result(FlutterMethodNotImplemented)
         }

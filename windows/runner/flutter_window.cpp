@@ -2,8 +2,10 @@
 
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <strsafe.h>
 
+#include <algorithm>
 #include <optional>
 #include <sstream>
 
@@ -178,6 +180,15 @@ void FlutterWindow::OnCall(
     result->Success();
   } else if (name == "notify" && text) {
     if (!IsWindowVisible(GetHandle())) Notify(Utf16FromUtf8(*text));
+    result->Success();
+  } else if (name == "reveal" && text) {
+    std::wstring path = Utf16FromUtf8(*text);
+    // Paths put together in Dart can have a / in them.
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+    if (PIDLIST_ABSOLUTE item = ILCreateFromPathW(path.c_str())) {
+      SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+      ILFree(item);
+    }
     result->Success();
   } else {
     result->NotImplemented();

@@ -56,6 +56,9 @@ class TrustedDevice {
   final String name; // only for showing
 }
 
+/// Which colours to use.
+enum Look { system, light, dark }
+
 class Settings {
   const Settings({
     this.saveLocation,
@@ -66,6 +69,7 @@ class Settings {
     this.trusted = const [],
     this.launchAtLogin = false,
     this.explorerMenu = false,
+    this.look = Look.system,
   });
 
   /// Null for the usual Downloads/Phyle.
@@ -82,6 +86,8 @@ class Settings {
   final bool launchAtLogin;
   final bool explorerMenu;
 
+  final Look look;
+
   bool trusts(String? key) =>
       key != null && autoAccept && trusted.any((d) => d.key == key);
 
@@ -94,6 +100,7 @@ class Settings {
     List<TrustedDevice>? trusted,
     bool? launchAtLogin,
     bool? explorerMenu,
+    Look? look,
   }) => Settings(
     saveLocation: saveLocation == null ? this.saveLocation : saveLocation(),
     sounds: sounds ?? this.sounds,
@@ -103,6 +110,7 @@ class Settings {
     trusted: trusted ?? this.trusted,
     launchAtLogin: launchAtLogin ?? this.launchAtLogin,
     explorerMenu: explorerMenu ?? this.explorerMenu,
+    look: look ?? this.look,
   );
 
   String encode() => jsonEncode({
@@ -116,6 +124,7 @@ class Settings {
     ],
     'launchAtLogin': launchAtLogin,
     'explorerMenu': explorerMenu,
+    'look': look.name,
   });
 
   /// Damaged or missing settings are the defaults.
@@ -136,6 +145,7 @@ class Settings {
         ],
         launchAtLogin: json['launchAtLogin'] as bool? ?? false,
         explorerMenu: json['explorerMenu'] as bool? ?? false,
+        look: Look.values.asNameMap()[json['look']] ?? Look.system,
       );
     } catch (_) {
       return const Settings();

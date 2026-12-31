@@ -3,67 +3,107 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="Send files straight to a device running Phyle. No app, no account, no upload.">
 <title>Send files with Phyle</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23007aff'/%3E%3Cpath d='M16 24V9m-6 6 6-6 6 6' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="icon.png">
 <style>
-:root { --bg:#fff; --card:#f3f4fa; --line:#c9ccd8; --text:#1a1c22; --soft:#585c68; --accent:#0062cc; --on:#fff; --bad:#b3261e; }
-@media (prefers-color-scheme: dark) { :root { --bg:#000; --card:#1a1b21; --line:#43464f; --text:#e5e6ee; --soft:#a9acb8; --accent:#7db4ff; --on:#00234d; --bad:#ffb4ab; } }
+/* The same look as the app: see lib/ui/theme.dart. */
+:root { --bg:#f7f8fa; --card:#fff; --sunken:#eef0f4; --track:#e4e8ef; --line:#dde1e8; --strong:#c3cad5; --text:#171a20; --soft:#5b6270; --faint:#a9afbb; --accent:#0b66d0; --accent-soft:#e3eefc; --fill:#0b66d0; --good:#15793f; --good-soft:#e2f4e9; --raised:#fff; --bad:#c53434 }
+@media (prefers-color-scheme: dark) { :root { --bg:#1b1e24; --card:#23272f; --sunken:#22262d; --track:#333945; --line:#353b48; --strong:#4a5363; --text:#f0f2f6; --soft:#a9b0bc; --faint:#626a78; --accent:#62a3ff; --accent-soft:#1d3355; --fill:#1f6fe5; --good:#45ce82; --good-soft:#173527; --raised:#4a5363; --bad:#ff7b7b } }
 * { box-sizing:border-box }
 [hidden] { display:none !important }
+html { -webkit-text-size-adjust:100%; scroll-padding-bottom:90px }
 body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif }
-main { max-width:520px; margin:0 auto; padding:max(24px,env(safe-area-inset-top)) 20px 40px }
-h1 { font-size:34px; line-height:1.15; margin:0 0 6px }
-p { margin:0 } .soft { color:var(--soft) }
-.card { background:var(--card); border:1px solid var(--line); border-radius:20px; padding:18px; margin-top:20px }
-#drop { display:block; width:100%; font:inherit; color:inherit; text-align:center; padding:28px 16px; cursor:pointer }
-#drop b { display:block; font-size:17px } #drop.over { border-color:var(--accent); border-width:2px }
-#drop svg { width:36px; height:36px; color:var(--accent); margin-bottom:8px }
-ul { list-style:none; margin:0; padding:4px 18px }
-li { display:flex; align-items:center; gap:12px; padding:10px 0 } li + li { border-top:1px solid var(--line) }
-.name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+/* Fills the screen, so the button at the end sits at the bottom of a phone. */
+main { max-width:520px; min-height:100vh; min-height:100dvh; margin:0 auto; display:flex; flex-direction:column; padding:max(16px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) 0 max(18px,env(safe-area-inset-left)) }
+button { font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation }
+.brand { display:flex; align-items:center; gap:6px; font-weight:700; margin:0 0 14px -4px } .brand img { width:36px; height:36px }
+h1 { font-size:27px; line-height:1.15; letter-spacing:-.02em; margin:0 0 4px }
+p { margin:0 } .soft { color:var(--soft) } .small { font-size:14px }
+.step { font-size:12px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--soft); margin:22px 0 10px }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px }
+.tabs { display:flex; gap:2px; padding:3px; background:var(--track); border-radius:11px; margin-bottom:12px }
+.tabs button { flex:1; min-height:44px; border:0; border-radius:8px; background:none; color:var(--soft); font-size:15px; font-weight:600 }
+.tabs [aria-pressed=true] { background:var(--raised); color:var(--text); box-shadow:0 1px 3px rgba(16,24,40,.16) }
+#drop { display:block; width:100%; text-align:center; padding:26px 16px; border:1.5px dashed var(--strong) }
+#drop b { display:block; font-size:16px } #drop.over { border-color:var(--accent); background:var(--accent-soft) }
+#drop svg { width:34px; height:34px; color:var(--accent); margin-bottom:6px }
+#drop.more { padding:12px } #drop.more svg, #drop.more span { display:none } #drop.more b { font-size:15px }
+ul { list-style:none; margin:0 0 10px; padding:0; display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
+li { display:flex; align-items:center; gap:10px; min-height:56px; padding:6px 6px 6px 14px; background:var(--card); border:1px solid var(--line); border-radius:12px }
+.name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; font-size:15px }
 .size { color:var(--soft); font-size:14px; white-space:nowrap }
-.x { border:0; background:none; color:var(--soft); font-size:22px; line-height:1; width:44px; height:44px; margin:-8px -12px -8px 0; cursor:pointer }
-label { display:block; font-weight:600; margin-bottom:8px }
-#code { width:100%; font-family:inherit; font-size:24px; font-weight:700; letter-spacing:4px; text-transform:uppercase; padding:12px 14px; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:12px }
-#text { display:block; width:100%; resize:vertical; font:inherit; padding:12px 14px; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:12px }
-#code::placeholder, #text::placeholder { color:var(--soft); opacity:.55 }
-.go { width:100%; margin-top:20px; padding:16px; border:0; border-radius:16px; font-family:inherit; font-size:17px; font-weight:600; background:var(--accent); color:var(--on); cursor:pointer }
-.go:disabled { background:var(--card); color:var(--soft); cursor:default } .plain { background:var(--card); color:var(--text); border:1px solid var(--line) }
-:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
-#title { font-size:20px; font-weight:700; overflow-wrap:anywhere } #title.bad { color:var(--bad) }
+.x { border:0; background:none; color:var(--soft); font-size:22px; line-height:1; width:44px; height:44px; flex:none }
+.link { border:0; background:none; color:var(--accent); font-size:14px; font-weight:600; min-height:44px; padding:0 8px }
+#text { display:block; width:100%; resize:vertical; font:inherit; min-height:132px; padding:14px; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:14px }
+#text::placeholder { color:var(--faint); opacity:1 }
+/* Eight boxes, with the real field lying invisibly over them. */
+.code { position:relative; max-width:416px; margin:0 auto }
+.boxes { display:grid; grid-template-columns:repeat(4,1fr) 10px repeat(4,1fr); gap:clamp(4px,1.6vw,8px); align-items:center; text-align:center }
+.boxes i { font:700 22px/54px ui-monospace,Menlo,Consolas,monospace; height:56px; background:var(--card); border:1px solid var(--strong); border-radius:11px }
+.boxes i.empty { color:var(--faint); font-weight:400 } .boxes i.bad { border-color:var(--bad) }
+.code:focus-within .boxes i.next { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent) }
+.boxes s { text-decoration:none; color:var(--faint) }
+#code { position:absolute; inset:0; width:100%; height:100%; padding:0; border:0; opacity:0; font-size:22px; text-transform:uppercase; cursor:text }
+#hint { text-align:center; margin-top:10px } #hint.bad { color:var(--bad) }
+#to { display:flex; align-items:center; gap:10px; padding:8px 8px 8px 16px } #to div { flex:1; min-width:0 }
+#to b { display:block; font:700 19px/1.3 ui-monospace,Menlo,Consolas,monospace; letter-spacing:1px }
+.note { background:var(--sunken); border:1px solid var(--line); border-radius:11px; padding:12px 14px; margin-top:16px }
+.go { width:100%; min-height:52px; margin-top:12px; padding:12px 16px; border:1px solid transparent; border-radius:12px; font-size:16px; font-weight:600; background:var(--fill); color:#fff }
+.plain { background:var(--card); color:var(--text); border-color:var(--line) }
+.bar { position:sticky; bottom:0; margin-top:auto; padding:4px 0 max(12px,env(safe-area-inset-bottom)); background:linear-gradient(transparent,var(--bg) 12px) }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+#status { margin-top:22px } #status > .card { padding:22px 18px; text-align:center }
+#title { font-size:19px; font-weight:700; overflow-wrap:anywhere } #title.bad { color:var(--bad) } #title.good { color:var(--good) }
 #detail { margin-top:4px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
-#got { white-space:pre-wrap; overflow-wrap:anywhere; max-height:50vh; overflow:auto; user-select:text }
-.save { color:var(--accent); font-weight:600; padding:10px 0 10px 8px }
-progress { width:100%; height:10px; margin-top:16px; accent-color:var(--accent) }
-footer { margin-top:28px; font-size:14px; text-align:center } a { color:var(--accent) }
+#received { margin-top:12px; text-align:left }
+#got { white-space:pre-wrap; overflow-wrap:anywhere; max-height:50vh; overflow:auto; user-select:text; -webkit-user-select:text }
+.save { color:var(--accent); font-weight:600 }
+#received ul { margin:12px 0 0 }
+progress { appearance:none; -webkit-appearance:none; width:100%; height:8px; margin-top:16px; border:0; border-radius:4px; overflow:hidden; background:var(--track) }
+progress::-webkit-progress-bar { background:var(--track) } progress::-webkit-progress-value { background:var(--accent) } progress::-moz-progress-bar { background:var(--accent) }
+footer { margin-top:auto; padding:26px 0 10px; font-size:13px; text-align:center } a { color:var(--accent) }
+@media (min-width:640px) { main { padding-top:48px } .bar { position:static; margin:0 } footer { margin-top:0; padding-bottom:40px } }
 </style>
 </head>
 <body>
 <main>
+  <p class="brand"><img src="icon.png" alt="">Phyle</p>
   <h1 id="heading">Send files or text</h1>
-  <p class="soft">They go directly to the other device. Nothing is uploaded or stored online.</p>
+  <p class="soft small">They go directly to the other device. Nothing is uploaded or stored online.</p>
 
   <section id="form">
-    <input id="picker" type="file" multiple hidden>
-    <button id="drop" class="card" type="button">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>
-      <b>Choose files</b><span class="soft">Any size. Multiple files are fine.</span>
-    </button>
-    <ul id="list" class="card" hidden></ul>
-    <div class="card">
-      <label for="text">Or send text</label>
-      <textarea id="text" rows="3" placeholder="Type or paste here"></textarea>
+    <p class="step">1 · What</p>
+    <div class="tabs">
+      <button id="tab-files" type="button" aria-pressed="true">Files</button>
+      <button id="tab-text" type="button" aria-pressed="false">Text</button>
     </div>
-    <div class="card">
-      <label for="code">Code from the other device</label>
-      <input id="code" placeholder="ABCD-1234" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-describedby="hint">
-      <p id="hint" class="soft" style="margin-top:8px;font-size:14px">It's on the Receive screen in Phyle.</p>
+    <div id="files">
+      <input id="picker" type="file" multiple hidden>
+      <ul id="list" hidden></ul>
+      <button id="drop" class="card" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/></svg>
+        <b id="choose">Choose files</b><span class="soft small">Any size. Multiple files are fine.</span>
+      </button>
     </div>
-    <button id="send" class="go" type="button" disabled>Send</button>
+    <textarea id="text" rows="4" placeholder="Type or paste text to send" aria-label="Text to send" hidden></textarea>
+
+    <p class="step">2 · Where</p>
+    <div id="to" class="card" hidden>
+      <div><span class="soft small">Device with the code</span><b id="to-code"></b></div>
+      <button id="change" class="link" type="button">Change</button>
+    </div>
+    <div id="enter">
+      <div class="code">
+        <div id="boxes" class="boxes" aria-hidden="true"></div>
+        <input id="code" aria-label="Code from the other device" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-describedby="hint">
+      </div>
+      <p id="hint" class="soft small"></p>
+    </div>
+    <p id="missing" class="note soft small"></p>
   </section>
 
   <section id="status" hidden>
@@ -72,13 +112,15 @@ footer { margin-top:28px; font-size:14px; text-align:center } a { color:var(--ac
       <p id="detail" class="soft" style="white-space: pre-line"></p>
       <progress id="bar" max="1" hidden></progress>
     </div>
-    <p id="stay" class="soft" style="margin-top:14px;text-align:center">Keep this page open until it finishes.</p>
+    <p id="stay" class="soft small" style="margin-top:14px;text-align:center">Keep this page open until it finishes.</p>
     <div id="received" hidden></div>
     <button id="accept" class="go" type="button" hidden>Accept</button>
     <button id="decline" class="go plain" type="button" hidden>Decline</button>
     <button id="cancel" class="go plain" type="button">Cancel</button>
     <button id="again" class="go" type="button" hidden>Back</button>
   </section>
+
+  <div id="bar-send" class="bar"><button id="send" class="go" type="button" hidden>Send</button></div>
 
   <footer class="soft">Encrypted, device to device. <a href="https://github.com/Slop-Jamz/phyle">Get the Phyle app</a></footer>
   <noscript><p class="card">This page needs JavaScript to send files.</p></noscript>

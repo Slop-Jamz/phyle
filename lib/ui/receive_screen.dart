@@ -6,6 +6,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../config.dart';
 import '../state/phyle_controller.dart';
+import 'device_name.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 class ReceiveScreen extends StatefulWidget {
@@ -21,6 +23,22 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   PhyleController get controller => widget.controller;
   String? _copied;
   Timer? _copiedTimer;
+
+  bool get _busy =>
+      controller.phase == SessionPhase.connecting ||
+      controller.phase == SessionPhase.transferring;
+
+  @override
+  void initState() {
+    super.initState();
+    // Opening Receive means "I'm ready" — start both paths immediately.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!controller.isReceiving &&
+          controller.phase != SessionPhase.transferring) {
+        controller.startReceiving();
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -38,229 +56,237 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     });
   }
 
-  @override
-  void initState() {
-    super.initState();
-    // Opening Receive means "I'm ready" — start both paths immediately.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!controller.isReceiving &&
-          controller.phase != SessionPhase.transferring) {
-        controller.startReceiving();
-      }
-    });
-  }
+  Widget _copyButton(String label, IconData icon, String text) =>
+      OutlinedButton.icon(
+        onPressed: () => _copy(text),
+        icon: Icon(_copied == text ? Icons.check : icon, size: 17),
+        label: Text(_copied == text ? 'Copied' : label),
+      );
 
-  Future<void> _editName() async {
-    final textController = TextEditingController(text: controller.deviceName);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Device name'),
-        content: TextField(
-          controller: textController,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'How this device appears to nearby senders',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, textController.text),
-            child: const Text('Save'),
+  Widget _statusPill() {
+    final colors = PhyleColors.of(context);
+    final soft = Theme.of(context).colorScheme.onSurfaceVariant;
+    final on = controller.isReceiving;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: on ? colors.goodSoft : colors.track,
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StatusDot(color: on ? colors.good : soft),
+          const SizedBox(width: 8),
+          Text(
+            on
+                ? 'Listening'
+                : _busy
+                ? 'Busy with a transfer'
+                : 'Not receiving',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: on ? colors.good : soft,
+            ),
           ),
         ],
       ),
     );
-    if (name != null) await controller.setDeviceName(name);
   }
 
-  Widget _copyButton(String label, IconData icon, String text) =>
-      FilledButton.tonalIcon(
-        onPressed: () => _copy(text),
-        icon: Icon(_copied == text ? Icons.check : icon, size: 18),
-        label: Text(_copied == text ? 'Copied' : label),
-      );
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _codeCard(String? code, String? link) {
     final scheme = Theme.of(context).colorScheme;
-    final code = controller.roomCode;
-    final link = code == null ? null : PhyleConfig.webLink(code);
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-      children: [
-        Text(
-          'Receive',
-          style: Theme.of(context).textTheme.displaySmall
-              ?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Keep Phyle open on this screen while files arrive.',
-          style: TextStyle(color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: 24),
-
-        GroupCard(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
-            child: Column(
+    return GroupCard(
+      padding: EdgeInsets.all(
+        MediaQuery.sizeOf(context).width < wideLayout ? 18 : 24,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _statusPill(),
+          const SizedBox(height: 16),
+          if (code != null) ...[
+            FittedBox(
+              child: Text(
+                code,
+                style: TextStyle(
+                  fontFamily: codeFont,
+                  fontSize: 54,
+                  height: 1.1,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 3,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Give this code to the sender, on any network. It stops working '
+              'when you stop receiving or ask for a new one.',
+              style: softText(context, 13.5),
+            ),
+            const SizedBox(height: 18),
+            _Buttons(
               children: [
-                Icon(
-                  platformIcon(PhyleController.platformName),
-                  size: 40,
-                  color: scheme.primary,
+                _copyButton('Copy code', Icons.copy_outlined, code),
+                if (link != null) _copyButton('Copy link', Icons.link, link),
+                OutlinedButton.icon(
+                  onPressed: controller.startReceiving,
+                  icon: const Icon(Icons.refresh, size: 17),
+                  label: const Text('New code'),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        controller.deviceName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.edit_outlined, size: 16),
-                      onPressed: _editName,
-                      tooltip: 'Rename this device',
-                    ),
-                  ],
+                OutlinedButton(
+                  onPressed: controller.stopReceiving,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: scheme.error,
+                  ),
+                  child: const Text('Stop receiving', maxLines: 1),
                 ),
-                const SizedBox(height: 20),
-                if (code != null) ...[
-                  QrImageView(
-                    data: link ?? 'phyle:$code',
-                    size: 168,
-                    backgroundColor: Colors.white,
-                    padding: const EdgeInsets.all(12),
+              ],
+            ),
+          ] else if (_busy)
+            Text(
+              'A new code appears here when this transfer is finished.',
+              style: softText(context, 13.5),
+            )
+          else ...[
+            Text(
+              'Nobody can send to this device right now.',
+              style: softText(context, 13.5),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: controller.startReceiving,
+              child: const Text('Start receiving'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _nearbyCard() {
+    final colors = PhyleColors.of(context);
+    final on = controller.isReceiving;
+    return GroupCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            on ? Icons.wifi : Icons.wifi_off_outlined,
+            size: 22,
+            color: on
+                ? colors.good
+                : Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  on
+                      ? 'Visible to nearby devices'
+                      : 'Hidden from nearby devices',
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(height: 20),
-                  FittedBox(
-                    child: Text(
-                      code,
-                      style: const TextStyle(
-                        fontSize: 40,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 6,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      _copyButton('Copy code', Icons.copy_outlined, code),
-                      if (link != null)
-                        _copyButton('Copy link', Icons.link, link),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    link == null
-                        ? 'Give this code to the sender, on any network.'
-                        : 'Give this code to the sender, on any network. '
-                              'No app? They can scan the QR code or open the '
-                              'link to send from a web browser.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                  ),
-                ] else
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: CircularProgressIndicator(),
-                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  on
+                      ? 'Senders on this Wi-Fi can tap '
+                            '${controller.deviceName} — no code needed.'
+                      : 'It comes back when you are receiving again.',
+                  style: softText(context),
+                ),
               ],
             ),
           ),
-        ),
+          IconButton(
+            icon: const Icon(Icons.edit_outlined, size: 17),
+            onPressed: () => editDeviceName(context, controller),
+            tooltip: 'Rename this device',
+          ),
+        ],
+      ),
+    );
+  }
 
-        const SectionLabel(
-          icon: Icons.wifi,
-          title: 'Nearby',
-          subtitle:
-              'Same Wi-Fi network. You appear automatically — '
-              'no code needed.',
-          tag: 'Automatic',
-        ),
-        GroupCard(
-          child: ListTile(
-            leading: Icon(
-              controller.isReceiving
-                  ? Icons.wifi_tethering
-                  : Icons.wifi_off_outlined,
-              color: scheme.primary,
-            ),
-            title: Text(
-              controller.isReceiving
-                  ? 'Visible to nearby devices'
-                  : 'Not visible',
-            ),
-            subtitle: Text(
-              controller.isReceiving
-                  ? 'Senders on this Wi-Fi can tap ${controller.deviceName}.'
-                  : 'Tap below to become visible again.',
-            ),
+  Widget _qrCard(String link) => GroupCard(
+    padding: const EdgeInsets.all(20),
+    child: Column(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(controlRadius),
+          child: QrImageView(
+            data: link,
+            size: 168,
+            backgroundColor: Colors.white,
+            padding: const EdgeInsets.all(12),
           ),
         ),
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.tonal(
-                onPressed: () => controller.startReceiving(),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                child: const Text('New code'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: controller.isReceiving
-                    ? () => controller.stopReceiving()
-                    : null,
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                child: const Text('Stop receiving'),
-              ),
-            ),
-          ],
+        const SizedBox(height: 12),
+        const Text(
+          'No app? They scan this',
+          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
         ),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.lock_outline, size: 14, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 6),
-            Text(
-              'End-to-end encrypted, peer-to-peer',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-          ],
+        const SizedBox(height: 3),
+        Text(
+          'It opens Phyle in their browser, so they can send straight to '
+          'this device.',
+          textAlign: TextAlign.center,
+          style: softText(context),
         ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final code = controller.roomCode;
+    final link = code == null ? null : PhyleConfig.webLink(code);
+    return ScreenPage(
+      title: 'Receive',
+      subtitle: 'Keep Phyle open on this screen while files arrive.',
+      children: [
+        TwoColumns(
+          leftFlex: 5,
+          rightFlex: 4,
+          left: _codeCard(code, link),
+          right: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (link != null) ...[_qrCard(link), const SizedBox(height: 14)],
+              _nearbyCard(),
+            ],
+          ),
+        ),
+        const EncryptedNote(),
       ],
     );
   }
+}
+
+/// Side by side where they fit, else two equal columns.
+class _Buttons extends StatelessWidget {
+  const _Buttons({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, size) => Wrap(
+      spacing: 9,
+      runSpacing: 9,
+      children: [
+        for (final child in children)
+          size.maxWidth < 380
+              ? SizedBox(width: (size.maxWidth - 9) / 2, child: child)
+              : child,
+      ],
+    ),
+  );
 }

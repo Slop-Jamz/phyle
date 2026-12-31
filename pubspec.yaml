@@ -1,7 +1,7 @@
 name: phyle
 description: "Phyle — peer-to-peer file transfer. Room-code pairing, direct WebRTC transfer, no account, files never touch a server."
 publish_to: 'none'
-version: 0.7.0+12
+version: 0.8.0+13
 
 environment:
   sdk: ^3.14.3

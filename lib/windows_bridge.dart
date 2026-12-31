@@ -30,6 +30,9 @@ class WindowsBridge {
   /// A message by the clock, only while the window is hidden.
   static Future<void> notify(String text) => _call<void>('notify', text);
 
+  /// Opens the folder of a file, with the file selected.
+  static Future<void> reveal(String path) => _call<void>('reveal', path);
+
   static Future<T?> _call<T>(String method, [Object? arguments]) async {
     if (!Platform.isWindows) return null;
     try {

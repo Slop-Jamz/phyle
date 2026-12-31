@@ -4,14 +4,17 @@ import 'package:material_ui/material_ui.dart';
 import '../file_groups.dart';
 import '../models.dart';
 import '../state/phyle_controller.dart';
+import '../state/settings.dart';
 import 'history_screen.dart';
 import 'receive_screen.dart';
 import 'send_screen.dart';
 import 'settings_screen.dart';
+import 'sidebar.dart';
+import 'theme.dart';
+import 'transfer_sheet.dart';
 import 'widgets.dart';
 
-/// Apple-like shell: bottom tab bar on phones, sidebar on desktop.
-/// One obvious action per screen, grouped cards, system blue accent.
+/// The shell: a sidebar where there is room, tabs at the bottom on phones.
 class PhyleApp extends StatefulWidget {
   const PhyleApp({super.key, this.controller});
 
@@ -196,91 +199,81 @@ class _PhyleAppState extends State<PhyleApp> {
     );
   }
 
-  ThemeData _theme(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF007AFF), // Apple system blue
-      brightness: brightness,
-    );
-    return ThemeData(
-      colorScheme: scheme,
-      scaffoldBackgroundColor: brightness == Brightness.light
-          ? Colors.white
-          : Colors.black,
-      useMaterial3: true,
-    );
-  }
+  /// Set when the user puts the transfer out of the way.
+  TransferInfo? _minimised;
+
+  bool get _showSheet =>
+      _controller.transfer != null &&
+      !identical(_controller.transfer, _minimised) &&
+      _controller.pendingOffer == null &&
+      const {
+        SessionPhase.connecting,
+        SessionPhase.transferring,
+        SessionPhase.done,
+        SessionPhase.error,
+      }.contains(_controller.phase);
+
+  void _open(int tab) => setState(() => _tab = tab);
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _controller,
+    builder: (context, _) => MaterialApp(
       title: 'Phyle',
       navigatorKey: _navigatorKey,
       debugShowCheckedModeBanner: false,
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
-      themeMode: ThemeMode.system,
+      theme: phyleTheme(Brightness.light),
+      darkTheme: phyleTheme(Brightness.dark),
+      themeMode: switch (_controller.settings.look) {
+        Look.system => ThemeMode.system,
+        Look.light => ThemeMode.light,
+        Look.dark => ThemeMode.dark,
+      },
       home: ListenableBuilder(
         listenable: _controller,
-        builder: (context, _) {
-          final screens = [
-            SendScreen(
-              controller: _controller,
-              onHanded: (handed) =>
-                  setState(() => _tab = handed.open == 'receive' ? 1 : 0),
-            ),
-            ReceiveScreen(controller: _controller),
-            HistoryScreen(controller: _controller),
-            SettingsScreen(controller: _controller),
-          ];
-          final wide = MediaQuery.sizeOf(context).width >= 760;
-          return Scaffold(
+        builder: (context, _) => _home(context),
+      ),
+    ),
+  );
+
+  Widget _home(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= wideLayout;
+    // On a phone the strip above the tabs shows the same.
+    final sheet = wide && _showSheet;
+    final screens = [
+      SendScreen(
+        controller: _controller,
+        onHanded: (handed) => _open(handed.open == 'receive' ? 1 : 0),
+      ),
+      ReceiveScreen(controller: _controller),
+      HistoryScreen(controller: _controller),
+      SettingsScreen(controller: _controller),
+    ];
+    return Stack(
+      children: [
+        ExcludeFocus(
+          excluding: sheet,
+          child: Scaffold(
             body: SafeArea(
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (wide)
-                    NavigationRail(
-                      selectedIndex: _tab,
-                      onDestinationSelected: (i) => setState(() => _tab = i),
-                      labelType: NavigationRailLabelType.all,
-                      leading: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 16),
-                        child: Text(
-                          'Phyle',
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      destinations: const [
-                        NavigationRailDestination(
-                          icon: Icon(Icons.arrow_upward_outlined),
-                          selectedIcon: Icon(Icons.arrow_upward),
-                          label: Text('Send'),
-                        ),
-                        NavigationRailDestination(
-                          icon: Icon(Icons.arrow_downward_outlined),
-                          selectedIcon: Icon(Icons.arrow_downward),
-                          label: Text('Receive'),
-                        ),
-                        NavigationRailDestination(
-                          icon: Icon(Icons.history_outlined),
-                          selectedIcon: Icon(Icons.history),
-                          label: Text('History'),
-                        ),
-                        NavigationRailDestination(
-                          icon: Icon(Icons.settings_outlined),
-                          selectedIcon: Icon(Icons.settings),
-                          label: Text('Settings'),
-                        ),
-                      ],
-                    ),
+                    Sidebar(controller: _controller, tab: _tab, onTab: _open),
                   Expanded(
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 640),
-                        child: IndexedStack(index: _tab, children: screens),
-                      ),
+                    child: IndexedStack(
+                      index: _tab,
+                      sizing: StackFit.expand,
+                      children: [
+                        for (final (i, screen) in screens.indexed)
+                          TickerMode(
+                            enabled: i == _tab,
+                            child: ExcludeFocus(
+                              excluding: i != _tab,
+                              child: screen,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],
@@ -289,39 +282,32 @@ class _PhyleAppState extends State<PhyleApp> {
             bottomNavigationBar: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _StatusBanner(controller: _controller),
+                if (!sheet)
+                  _StatusBanner(
+                    controller: _controller,
+                    onExpand: wide && _minimised != null
+                        ? () => setState(() => _minimised = null)
+                        : null,
+                  ),
                 if (!wide)
                   NavigationBar(
                     selectedIndex: _tab,
-                    onDestinationSelected: (i) => setState(() => _tab = i),
-                    destinations: const [
-                      NavigationDestination(
-                        icon: Icon(Icons.arrow_upward_outlined),
-                        selectedIcon: Icon(Icons.arrow_upward),
-                        label: 'Send',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.arrow_downward_outlined),
-                        selectedIcon: Icon(Icons.arrow_downward),
-                        label: 'Receive',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.history_outlined),
-                        selectedIcon: Icon(Icons.history),
-                        label: 'History',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.settings_outlined),
-                        selectedIcon: Icon(Icons.settings),
-                        label: 'Settings',
-                      ),
+                    onDestinationSelected: _open,
+                    destinations: [
+                      for (final (icon, label) in destinations)
+                        NavigationDestination(icon: Icon(icon), label: label),
                     ],
                   ),
               ],
             ),
-          );
-        },
-      ),
+          ),
+        ),
+        if (sheet)
+          TransferSheet(
+            controller: _controller,
+            onHide: () => setState(() => _minimised = _controller.transfer),
+          ),
+      ],
     );
   }
 }
@@ -329,9 +315,12 @@ class _PhyleAppState extends State<PhyleApp> {
 /// Transfer progress / result, pinned above the tab bar so it is
 /// visible from every screen.
 class _StatusBanner extends StatelessWidget {
-  const _StatusBanner({required this.controller});
+  const _StatusBanner({required this.controller, this.onExpand});
 
   final PhyleController controller;
+
+  /// Back to the large view, where there is one.
+  final VoidCallback? onExpand;
 
   @override
   Widget build(BuildContext context) {
@@ -356,7 +345,7 @@ class _StatusBanner extends StatelessWidget {
     } else if (phase == SessionPhase.transferring && progress != null) {
       content = Row(
         children: [
-          ProgressRing(fraction: progress.fraction, size: 56),
+          ProgressRing(fraction: progress.fraction),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -380,6 +369,8 @@ class _StatusBanner extends StatelessWidget {
               ],
             ),
           ),
+          if (onExpand != null)
+            TextButton(onPressed: onExpand, child: const Text('Show')),
           TextButton(
             onPressed: controller.cancelActive,
             child: const Text('Cancel'),
@@ -389,11 +380,12 @@ class _StatusBanner extends StatelessWidget {
     } else if (phase == SessionPhase.done && controller.statusMessage != null) {
       content = Row(
         children: [
-          Icon(Icons.check_circle, color: scheme.primary),
+          Icon(Icons.check_circle, color: PhyleColors.of(context).good),
           const SizedBox(width: 12),
           Expanded(child: Text(controller.statusMessage!)),
           IconButton(
             icon: const Icon(Icons.close, size: 18),
+            tooltip: 'Dismiss',
             onPressed: controller.resetStatus,
           ),
         ],
@@ -406,6 +398,7 @@ class _StatusBanner extends StatelessWidget {
           Expanded(child: Text(controller.errorMessage!)),
           IconButton(
             icon: const Icon(Icons.close, size: 18),
+            tooltip: 'Dismiss',
             onPressed: controller.resetStatus,
           ),
         ],
@@ -417,9 +410,9 @@ class _StatusBanner extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(cardRadius),
+        border: Border.all(color: scheme.outlineVariant),
       ),
       child: content,
     );

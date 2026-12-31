@@ -17,6 +17,9 @@ class MacBridge {
 
   static Future<bool?> playSound(Uint8List wav) => _call('playSound', wav);
 
+  /// Shows a file in Finder.
+  static Future<void> reveal(String path) => _call<void>('reveal', path);
+
   static Future<T?> _call<T>(String method, [Object? arguments]) async {
     if (!Platform.isMacOS) return null;
     try {

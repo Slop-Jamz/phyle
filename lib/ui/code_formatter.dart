@@ -2,8 +2,10 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 
+import '../models.dart';
+
 /// Shapes the code box while typing: capitals, the dash, 8 characters.
-/// Keep in step with formatCode in docs/phyle.js.
+/// Keep the typing rules in step with formatCode in docs/phyle.js.
 class CodeFormatter extends TextInputFormatter {
   static final _pasted = RegExp(
     r'(?<![A-Z0-9])([A-Z]{4})[\s-]?([0-9]{4})(?![A-Z0-9])',
@@ -25,6 +27,11 @@ class CodeFormatter extends TextInputFormatter {
     final text = newValue.text;
     final cleaned = _clean(text);
     if (cleaned.length > 8) {
+      // A whole code pasted after what was there replaces it.
+      if (text.startsWith(oldValue.text)) {
+        final added = RoomCode.normalize(text.substring(oldValue.text.length));
+        if (added != null) return _value(added, 9);
+      }
       // Pasted with something around it, such as the whole link.
       final found = _pasted.firstMatch(text.toUpperCase());
       if (found != null) return _value('${found[1]}-${found[2]}', 9);

@@ -613,6 +613,8 @@ async function receiveAll(peer, decide, onProgress) {
 
 const $ = (id) => document.getElementById(id);
 let files = [];
+let sendText = false; // which of the two tabs is open
+let fromLink = false; // the code came with the link, so no need to type it
 let active = null;
 let getCode = null; // set when the link is for receiving
 let unsaved = false;
@@ -635,12 +637,36 @@ function describe(items) {
     .filter(Boolean).join(' and ');
 }
 
-/** The chosen files, plus what is in the text box. */
+/** What is on screen is what goes: the files or the text. */
 function outgoing() {
-  if (!$('text').value.trim()) return [...files];
+  if (!sendText) return [...files];
+  if (!$('text').value.trim()) return [];
   const text = new File([$('text').value], 'Text.txt', { type: 'text/plain' });
   text.isText = true;
-  return [...files, text];
+  return [text];
+}
+
+/** The boxes under the invisible code field, and what it still needs. */
+function renderCode() {
+  const typed = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  const wrong = [...typed].findIndex((c, i) => /[0-9]/.test(c) !== i >= 4);
+  $('boxes').replaceChildren(...[...'ABCD-1234'].map((example, at) => {
+    if (example === '-') return Object.assign(document.createElement('s'), { textContent: '–' });
+    const i = at > 4 ? at - 1 : at;
+    const box = Object.assign(document.createElement('i'), { textContent: typed[i] ?? example });
+    box.classList.toggle('empty', i >= typed.length);
+    box.classList.toggle('bad', i === wrong);
+    box.classList.toggle('next', i === Math.min(typed.length, 7));
+    return box;
+  }));
+  const left = 8 - typed.length;
+  $('hint').classList.toggle('bad', wrong >= 0);
+  $('hint').textContent = wrong >= 0 ? 'Codes are 4 letters, then 4 numbers.'
+    : left === 8 ? "It's on the Receive screen in Phyle."
+      : left ? `${left} more character${left === 1 ? '' : 's'} to go` : 'Code complete';
+  $('to').hidden = !fromLink;
+  $('enter').hidden = fromLink;
+  $('to-code').textContent = $('code').value;
 }
 
 function render() {
@@ -658,9 +684,21 @@ function render() {
     row.append(name, size, remove);
     return row;
   }));
+  $('drop').classList.toggle('more', files.length > 0);
+  $('choose').textContent = files.length ? 'Add more files' : 'Choose files';
+  $('files').hidden = sendText;
+  $('text').hidden = !sendText;
+  $('tab-files').setAttribute('aria-pressed', String(!sendText));
+  $('tab-text').setAttribute('aria-pressed', String(sendText));
+  renderCode();
   const items = outgoing();
-  $('send').disabled = !items.length || !normalizeCode($('code').value);
-  $('send').textContent = `Send ${describe(items)}`.trim();
+  const code = normalizeCode($('code').value);
+  $('missing').hidden = items.length > 0 && !!code;
+  $('missing').textContent = items.length ? 'Enter the code from the other device.'
+    : sendText ? 'Type or paste some text first.' : 'Choose files to send first.';
+  // Only there when it can be used.
+  $('send').hidden = !items.length || !code || $('form').hidden;
+  $('send').textContent = `Send ${describe(items)}`;
 }
 
 function addFiles(list) {
@@ -672,10 +710,11 @@ function addFiles(list) {
 }
 
 function show(title, detail = '', { fraction = null, state = 'busy' } = {}) {
-  $('form').hidden = true;
+  $('form').hidden = $('send').hidden = true;
   $('status').hidden = false;
   if ($('title').textContent !== title) $('title').textContent = title;
   $('title').classList.toggle('bad', state === 'bad');
+  $('title').classList.toggle('good', state === 'done');
   $('detail').textContent = detail;
   $('bar').hidden = fraction === null;
   if (fraction !== null) $('bar').value = fraction;
@@ -719,11 +758,11 @@ function showReceived(items) {
     }));
   }
   if (data.length) {
-    const list = Object.assign(document.createElement('ul'), { className: 'card' });
+    const list = document.createElement('ul');
     list.append(...data.map((file) => {
       const row = document.createElement('li');
       const save = Object.assign(document.createElement('button'), { type: 'button', className: 'x save', textContent: 'Save' });
-      save.style.cssText = 'width:auto;font-size:16px;margin:0';
+      save.style.cssText = 'width:auto;padding:0 10px;font-size:16px';
       save.setAttribute('aria-label', `Save ${file.name}`);
       save.onclick = () => {
         saveFile(file);
@@ -849,6 +888,7 @@ async function start() {
     files = [];
     $('text').value = '';
     $('code').value = '';
+    fromLink = false;
     history.replaceState(null, '', location.pathname);
   } catch (e) {
     showFailure(e);
@@ -872,7 +912,7 @@ function readLink() {
   const code = normalizeCode(link);
   if (code && !active) {
     $('code').value = code;
-    $('hint').textContent = 'Filled in from the link you opened.';
+    fromLink = true;
     $('status').hidden = true;
     $('form').hidden = false;
     render();
@@ -885,6 +925,20 @@ $('picker').onchange = () => {
   $('picker').value = '';
 };
 $('text').oninput = render;
+const openTab = (text) => {
+  sendText = text;
+  render();
+};
+$('tab-files').onclick = () => openTab(false);
+$('tab-text').onclick = () => openTab(true);
+$('change').onclick = () => {
+  fromLink = false;
+  $('code').value = '';
+  render();
+  $('code').focus();
+};
+// The field's own letters are not where the boxes are.
+$('code').onclick = () => $('code').setSelectionRange(9, 9);
 let codeBefore = '';
 $('code').addEventListener('beforeinput', () => { codeBefore = $('code').value; });
 $('code').oninput = () => {
@@ -896,7 +950,6 @@ $('code').oninput = () => {
     box.value = text;
     box.setSelectionRange(cursor, cursor);
   }
-  $('hint').textContent = "It's on the Receive screen in Phyle.";
   render();
 };
 $('code').onkeydown = (e) => {
@@ -919,7 +972,10 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
   addEventListener(type, (e) => {
     e.preventDefault();
     $('drop').classList.toggle('over', type === 'dragover');
-    if (type === 'drop' && !active) addFiles(e.dataTransfer.files);
+    if (type === 'drop' && !active) {
+      sendText = false;
+      addFiles(e.dataTransfer.files);
+    }
   });
 }
 addEventListener('beforeunload', (e) => {

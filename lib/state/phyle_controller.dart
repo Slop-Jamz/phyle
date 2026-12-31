@@ -31,6 +31,23 @@ enum SessionPhase {
   error,
 }
 
+/// What is being sent or received, for showing it.
+class TransferInfo {
+  const TransferInfo({
+    required this.sending,
+    required this.peer,
+    required this.summary,
+    this.savedPath,
+  });
+
+  final bool sending;
+  final String peer;
+  final String summary; // "2 files · 8.4 MB"
+
+  /// One of the received files, once they are saved.
+  final String? savedPath;
+}
+
 /// App-wide state and orchestration. Plain ChangeNotifier — no state
 /// management package needed at this size.
 ///
@@ -92,6 +109,10 @@ class PhyleController extends ChangeNotifier {
   // Active session (either direction)
   SessionPhase phase = SessionPhase.idle;
   TransferProgress? progress;
+
+  /// The running or last transfer. Null until the other side said what it
+  /// has to send.
+  TransferInfo? transfer;
   String? statusMessage;
   String? errorMessage;
   IncomingOffer? pendingOffer;
@@ -229,6 +250,12 @@ class PhyleController extends ChangeNotifier {
     await prefs.setString('history', HistoryEntry.encodeList(history));
   }
 
+  Future<void> clearHistory() async {
+    history = [];
+    notifyListeners();
+    await _saveHistory();
+  }
+
   void _addHistory(List<HistoryEntry> files) {
     // A folder is one entry, however many files it holds.
     final entries = [
@@ -334,6 +361,7 @@ class PhyleController extends ChangeNotifier {
     roomCode = null;
 
     phase = SessionPhase.connecting;
+    transfer = null;
     statusMessage = 'Connecting…';
     _cancelRequested = false;
     notifyListeners();
@@ -351,6 +379,14 @@ class PhyleController extends ChangeNotifier {
       final saved = await TransferEngine.receiveFiles(
         session: session,
         decide: (offer) {
+          final texts = offer.files.where((f) => f.isText).length;
+          transfer = TransferInfo(
+            sending: false,
+            peer: offer.peerName,
+            summary:
+                '${describeItems(offer.files.length - texts, texts)}'
+                ' · ${formatBytes(offer.totalBytes)}',
+          );
           if (settings.trusts(offer.deviceKey)) return Future.value(true);
           pendingOffer = offer;
           _play(Sound.request);
@@ -375,6 +411,17 @@ class PhyleController extends ChangeNotifier {
       _addHistory(saved);
       final texts = saved.where((f) => f.text != null);
       receivedText = texts.firstOrNull;
+      final asked = transfer;
+      transfer = asked == null || saved.length == texts.length
+          ? null // declined, or the text is shown by itself
+          : TransferInfo(
+              sending: false,
+              peer: asked.peer,
+              summary: asked.summary,
+              savedPath: saved
+                  .map((f) => f.savedPath)
+                  .firstWhere((p) => p != null, orElse: () => null),
+            );
       phase = SessionPhase.done;
       statusMessage = saved.isEmpty
           ? 'Transfer declined.'
@@ -495,6 +542,14 @@ class PhyleController extends ChangeNotifier {
   }) async {
     if (_activeSession != null || files.isEmpty) return;
     phase = SessionPhase.connecting;
+    final textCount = files.where((f) => f.isText).length;
+    transfer = TransferInfo(
+      sending: true,
+      peer: peerName,
+      summary:
+          '${describeItems(files.length - textCount, textCount)}'
+          ' · ${formatBytes(files.fold(0, (sum, f) => sum + f.size))}',
+    );
     statusMessage = 'Connecting to $peerName…';
     errorMessage = null;
     progress = null;

@@ -125,9 +125,9 @@ def phone_to_desktop():
 
 
 def code_field(seen):
-    """The box for the code, which is below its heading; not the text box."""
-    heading = next((n for n in seen if "Send with a code" in n.text), None)
-    return heading and next((n for n in seen if n.cls == "android.widget.EditText" and n.y > heading.y and n.h > 40), None)
+    """The box for the code, which is below the Code tab; not the text box."""
+    tab = next((n for n in seen if re.search(r"^\s*Code\s*$", n.text)), None)
+    return tab and next((n for n in seen if n.cls == "android.widget.EditText" and n.y > tab.y and n.h > 40), None)
 
 
 def send_with_code(code):
@@ -135,6 +135,9 @@ def send_with_code(code):
         field = code_field(nodes())
         if field:
             break
+        if tab := find(r"^\s*Code\s*$", 1, required=False):
+            tap(tab)
+            continue
         adb("shell", "input", "swipe", "540", "1500", "540", "900", "300")
         time.sleep(1)
     tap(field)
@@ -142,10 +145,7 @@ def send_with_code(code):
     adb("shell", "input", "keyevent", *["KEYCODE_DEL"] * 10)
     adb("shell", "input", "text", code.replace("-", ""))
     time.sleep(1)
-    seen = nodes()
-    field = code_field(seen)
-    button = min((n for n in seen if re.search(r"^\s*Send\s*$", n.text) and n.clickable), key=lambda n: abs(n.y - field.y))
-    assert button.enabled, "Send is disabled"
+    button = find(rf"^\s*Send .+ to {code}\s*$", 10)  # in reach above the keyboard
     shot("6-code-typed")
     tap(button)
 
@@ -158,6 +158,7 @@ def text_round_trip():
     code = re.search(r"[A-Z]{4}-\d{4}", find(r"[A-Z]{4}-\d{4}").text)[0]
     with web_page("chromium") as (page, url):
         page.goto(f"{url}#{code}")
+        page.click("#tab-text")
         page.fill("#text", text)
         page.click("#send")
         find(r"wants to send you text", 60)
@@ -175,11 +176,12 @@ def text_round_trip():
     tap(find(r"^\s*Send\nTab"))
     for _ in range(3):
         adb("shell", "input", "swipe", "540", "900", "540", "1700", "200")
+    tap(find(r"^\s*Text\s*$"))
     tap(find(r"^\s*Paste\s*$"))
     find(r"second line")
     shot("10-text-pasted")
     send_with_code(code)
-    find(r"Sent (1 file and )?text", 120)
+    find(r"Sent text", 120)
     if p.wait(30):
         raise RuntimeError("desktop peer failed")
     log = open(f"{OUT}/peer-receive.log").read()
@@ -317,14 +319,19 @@ def widgets():
 
 def phone_to_web():
     """The QR code on the phone's Send screen, opened in a browser. Runs
-    last: the file and text of the earlier steps are still waiting to go."""
-    for _ in range(8):
-        show = find(r"^\s*Show QR code\s*$", 2, required=False)
-        if show and show.y < 1900:
+    after sending the file, which is still waiting to go."""
+    tap(find(r"^\s*Send\nTab"))
+    for _ in range(3):
+        adb("shell", "input", "swipe", "540", "900", "540", "1700", "200")
+    tap(find(r"^\s*Files\s*$"))
+    for _ in range(5):
+        browser = find(r"^\s*Browser\s*$", 2, required=False)
+        if browser:
             break
         adb("shell", "input", "swipe", "540", "1500", "540", "800", "300")
         time.sleep(1)
-    tap(show)
+    tap(browser)
+    tap(find(r"^\s*Show QR code\s*$"))
     code = None
     for _ in range(5):
         seen = " ".join(n.text for n in nodes())
@@ -338,15 +345,35 @@ def phone_to_web():
     with web_page("chromium") as (page, url):
         page.goto(f"{url}#get={code}")
         page.click("#accept", timeout=60000)
-        page.wait_for_selector("text=Received 1 file and text", timeout=120000)
-        assert "second line" in page.text_content("#got")
+        page.wait_for_selector("text=Received 1 file", timeout=120000)
         with page.expect_download() as download:
             page.click(".save")
         download.value.save_as(f"{OUT}/web-got.bin")
         page.screenshot(path=f"{OUT}/web-received.png")
-    find(r"Sent 1 file and text", 30)
+    find(r"Sent 1 file to a web browser", 30)
     assert sha(open(f"{OUT}/web-got.bin", "rb").read()) == sha(open(f"{OUT}/phone-file.bin", "rb").read())
-    print("PASS phone -> web browser: file identical, and the text")
+    print("PASS phone -> web browser: file identical")
+
+
+def on_wifi():
+    return "Wifi is connected" in adb("shell", "cmd", "wifi", "status", check=False)
+
+
+def ensure_wifi():
+    """The emulator sometimes loses its only network. That says nothing about
+    the app, so get it back before a step."""
+    if on_wifi():
+        return
+    print("the emulator lost its Wi-Fi; reconnecting")
+    adb("shell", "svc", "wifi", "disable")
+    time.sleep(3)
+    adb("shell", "svc", "wifi", "enable")
+    end = time.time() + 60
+    while not on_wifi():
+        if time.time() > end:
+            raise RuntimeError("the emulator's Wi-Fi does not come back")
+        time.sleep(2)
+    time.sleep(5)
 
 
 def screen_starts():
@@ -391,7 +418,16 @@ try:
     }
     for name, step in steps.items():
         try:
-            step()
+            ensure_wifi()
+            try:
+                step()
+            except Exception as e:
+                if on_wifi():
+                    raise
+                # Shown in the log; only for a network that was really gone.
+                print(f"RETRY {name}, which lost the network: {e}"[:300])
+                ensure_wifi()
+                step()
         except Exception as e:
             failed = True
             print(f"FAIL {name}: {type(e).__name__}: {e}")

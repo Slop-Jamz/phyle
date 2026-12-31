@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../state/phyle_controller.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 class HistoryScreen extends StatelessWidget {
@@ -18,74 +19,66 @@ class HistoryScreen extends StatelessWidget {
     return sameDay ? 'Today $time' : '${at.month}/${at.day}/${at.year} $time';
   }
 
+  Future<void> _clear(BuildContext context) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Clear history?'),
+        content: const Text(
+          'This empties the list. The files themselves are not touched.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (sure == true) await controller.clearHistory();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+    final colors = PhyleColors.of(context);
+    return ScreenPage(
+      title: 'History',
+      subtitle: 'Stored only on this device.',
+      maxWidth: 820,
       children: [
-        Text(
-          'History',
-          style: Theme.of(context).textTheme.displaySmall
-              ?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Stored only on this device.',
-          style: TextStyle(color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: 24),
         if (controller.history.isEmpty)
-          GroupCard(
-            child: Padding(
-              padding: const EdgeInsets.all(28),
-              child: Column(
-                children: [
-                  Icon(Icons.history, size: 36, color: scheme.onSurfaceVariant),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Nothing yet',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Files you send and receive will show up here.',
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                  ),
-                ],
-              ),
-            ),
+          const HintBar(
+            'Nothing yet. Files you send and receive will show up here.',
           )
-        else
-          GroupCard(
-            child: Column(
-              children: [
-                for (final entry in controller.history)
-                  ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: scheme.primaryContainer,
-                      child: Icon(
-                        entry.direction == TransferDirection.sent
-                            ? Icons.arrow_upward
-                            : Icons.arrow_downward,
-                        color: scheme.onPrimaryContainer,
-                        size: 18,
-                      ),
+        else ...[
+          for (final entry in controller.history)
+            RowCard(
+              leading: entry.direction == TransferDirection.sent
+                  ? const IconPlate(Icons.arrow_upward)
+                  : IconPlate(
+                      Icons.arrow_downward,
+                      color: colors.good,
+                      on: colors.goodSoft,
                     ),
-                    title: Text(
-                      entry.fileName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      '${entry.direction == TransferDirection.sent ? 'To' : 'From'} '
-                      '${entry.peerName} · ${formatBytes(entry.size)} · '
-                      '${_when(entry.at)}',
-                    ),
-                  ),
-              ],
+              title: entry.fileName,
+              subtitle:
+                  '${entry.direction == TransferDirection.sent ? 'To' : 'From'} '
+                  '${entry.peerName} · ${formatBytes(entry.size)} · '
+                  '${_when(entry.at)}',
+            ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton(
+              onPressed: () => _clear(context),
+              child: const Text('Clear history'),
             ),
           ),
+        ],
       ],
     );
   }

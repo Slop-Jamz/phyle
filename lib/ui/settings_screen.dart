@@ -8,6 +8,7 @@ import '../config.dart';
 import '../save_folder.dart';
 import '../state/phyle_controller.dart';
 import '../state/settings.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -20,15 +21,54 @@ class SettingsScreen extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final settings = controller.settings;
     final custom = settings.saveLocation != null;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+    return ScreenPage(
+      title: 'Settings',
+      maxWidth: 820,
       children: [
-        Text(
-          'Settings',
-          style: Theme.of(context).textTheme.displaySmall
-              ?.copyWith(fontWeight: FontWeight.w700),
+        GroupCard(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+            child: LayoutBuilder(
+              builder: (context, size) {
+                final name = Row(
+                  children: [
+                    Icon(Icons.contrast, color: scheme.primary),
+                    const SizedBox(width: 16),
+                    const Text(
+                      'Appearance',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                );
+                final choice = Segmented(
+                  options: const [
+                    (Look.system, 'Auto', null),
+                    (Look.light, 'Light', null),
+                    (Look.dark, 'Dark', null),
+                  ],
+                  value: settings.look,
+                  onChanged: (look) => controller.updateSettings(
+                    controller.settings.copyWith(look: look),
+                  ),
+                );
+                return size.maxWidth < 420
+                    ? Column(
+                        children: [name, const SizedBox(height: 10), choice],
+                      )
+                    : Row(
+                        children: [
+                          Expanded(child: name),
+                          SizedBox(width: 210, child: choice),
+                        ],
+                      );
+              },
+            ),
+          ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 12),
         if (Platform.isWindows) ...[
           GroupCard(
             child: _Row(
@@ -118,7 +158,7 @@ class SettingsScreen extends StatelessWidget {
                       controller.settings.copyWith(saveLocation: () => null),
                     ),
                   ),
-                FilledButton.tonal(
+                OutlinedButton(
                   onPressed: _chooseFolder,
                   child: const Text('Change'),
                 ),
@@ -184,7 +224,7 @@ class SettingsScreen extends StatelessWidget {
                     icon: Icons.widgets_outlined,
                     title: title,
                     subtitle: subtitle,
-                    trailing: FilledButton.tonal(
+                    trailing: OutlinedButton(
                       onPressed: () => _addWidget(context, which),
                       child: const Text('Add'),
                     ),
@@ -252,12 +292,22 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(cardRadius),
+    ),
     leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
-    title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+    title: Text(
+      title,
+      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+    ),
     subtitle: subtitle == null
         ? null
-        : Text(subtitle!, maxLines: 3, overflow: TextOverflow.ellipsis),
+        : Text(
+            subtitle!,
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
+            style: softText(context),
+          ),
     onTap: onTap,
     trailing: trailing,
   );
@@ -319,7 +369,7 @@ class _LimitRowState extends State<_LimitRow> {
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          width: 112,
+          width: 104,
           child: TextField(
             controller: _text,
             focusNode: _focus,
@@ -333,7 +383,6 @@ class _LimitRowState extends State<_LimitRow> {
             decoration: const InputDecoration(
               isDense: true,
               suffixText: ' Mbps',
-              border: OutlineInputBorder(),
             ),
             onChanged: (text) {
               final mbps = int.tryParse(text) ?? 0;
@@ -341,7 +390,7 @@ class _LimitRowState extends State<_LimitRow> {
             },
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 6),
         Switch(
           value: widget.limit.on,
           onChanged: (on) => _set(on: on),
