@@ -399,8 +399,14 @@ def settings():
     """tool/e2e_settings.dart, which stands in for the app and is removed again."""
     apk = os.path.join(os.path.dirname(os.path.abspath(APK)), "settings-test.apk")
     adb("install", "-r", apk)
+    launch = ("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
     adb("logcat", "-c")
-    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    adb(*launch)
+    time.sleep(5)
+    settle()  # it would run twice at once on a screen that reloads
+    adb("shell", "pm", "clear", APP)
+    adb("logcat", "-c")
+    adb(*launch)
     end, lines = time.time() + 330, []
     while time.time() < end and not any("settings: finished" in l for l in lines):
         time.sleep(3)
