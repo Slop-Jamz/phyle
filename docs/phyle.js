@@ -231,6 +231,7 @@ class Peer {
     this.cancelled = false; // by us
     this.waiters = new Set();
     this.remoteReady = false;
+    this.findings = 'nothing reported';
     this.early = [];
     this.meeting = new Meeting(code, (m) => this.introduce(m).catch(() => {}));
     this.pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
@@ -262,6 +263,7 @@ class Peer {
       `ours: ${kinds(this.pc.localDescription?.sdp)}`,
       `theirs: ${kinds(this.pc.remoteDescription?.sdp)}`,
       `link ${this.pc.iceConnectionState}`,
+      `other device: ${this.findings}`,
     ].join(' · ');
   }
 
@@ -286,6 +288,8 @@ class Peer {
       };
       if (this.remoteReady) await this.pc.addIceCandidate(c);
       else this.early.push(c);
+    } else if (message.t === 'findings') {
+      this.findings = String(message.text).slice(0, 100);
     }
   }
 
