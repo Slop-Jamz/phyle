@@ -9,6 +9,7 @@
 <meta name="description" content="Send files straight to a device running Phyle. No app, no account, no upload.">
 <title>Send files with Phyle</title>
 <link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon-home.png">
 <style>
 /* The same look as the app: see lib/ui/theme.dart. */
 :root { --bg:#f7f8fa; --card:#fff; --sunken:#eef0f4; --track:#e4e8ef; --line:#dde1e8; --strong:#c3cad5; --text:#171a20; --soft:#5b6270; --faint:#a9afbb; --accent:#0b66d0; --accent-soft:#e3eefc; --fill:#0b66d0; --good:#15793f; --good-soft:#e2f4e9; --raised:#fff; --bad:#c53434 }
@@ -20,7 +21,7 @@ body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-
 /* Fills the screen, so the button at the end sits at the bottom of a phone. */
 main { max-width:520px; min-height:100vh; min-height:100dvh; margin:0 auto; display:flex; flex-direction:column; padding:max(16px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) 0 max(18px,env(safe-area-inset-left)) }
 button { font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation }
-.brand { display:flex; align-items:center; gap:6px; font-weight:700; margin:0 0 14px -4px } .brand img { width:36px; height:36px }
+.brand { display:flex; align-items:center; gap:9px; font-weight:700; margin:0 0 14px } .brand img { width:32px; height:32px }
 h1 { font-size:27px; line-height:1.15; letter-spacing:-.02em; margin:0 0 4px }
 p { margin:0 } .soft { color:var(--soft) } .small { font-size:14px }
 .step { font-size:12px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--soft); margin:22px 0 10px }

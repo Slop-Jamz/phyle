@@ -82,12 +82,12 @@ class Sidebar extends StatelessWidget {
                     children: [
                       Image.asset(
                         'assets/icon.png',
-                        width: 48,
-                        height: 48,
+                        width: 42,
+                        height: 42,
                         filterQuality: FilterQuality.medium,
                         excludeFromSemantics: true,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 11),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
