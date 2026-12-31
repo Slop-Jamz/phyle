@@ -62,6 +62,8 @@ class TransferService : Service() {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phyle:transfer")
             .apply { acquire(LONGEST) }
+        // Retired in Android 14, which has no such lock for a dark screen.
+        if (Build.VERSION.SDK_INT >= 34) return
         wifiLock = applicationContext.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "phyle:transfer")
             .apply { acquire() }

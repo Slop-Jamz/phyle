@@ -1,11 +1,12 @@
 """Drives the real release APK in an emulator, against a desktop peer.
 
-Usage: e2e_android.py <apk> <desktop peer executable> <output folder>
+Usage: e2e_android.py <apk> <desktop peer executable> <output folder> [background]
 """
 import contextlib, hashlib, os, re, subprocess, sys, time
 import xml.etree.ElementTree as ET
 
 APK, PEER, OUT = sys.argv[1:4]
+BACKGROUND = sys.argv[4:] == ["background"]
 APP = "app.phyle"
 SIZE = 20 * 1024 * 1024
 os.makedirs(OUT, exist_ok=True)
@@ -491,9 +492,30 @@ def ensure_wifi():
     end = time.time() + 60
     while not on_wifi():
         if time.time() > end:
-            raise RuntimeError("the emulator's Wi-Fi does not come back")
+            return restart()
         time.sleep(2)
     time.sleep(5)
+
+
+def restart():
+    """Its simulated router can die for good."""
+    global starts
+    print("the emulator's Wi-Fi does not come back; restarting it")
+    adb("reboot")
+    time.sleep(10)
+    adb("wait-for-device")
+    end = time.time() + 180
+    while adb("shell", "getprop", "sys.boot_completed", check=False).strip() != "1" or not on_wifi():
+        if time.time() > end:
+            raise RuntimeError("the emulator does not come back")
+        time.sleep(3)
+    time.sleep(15)
+    adb("shell", "svc", "data", "disable")
+    adb("logcat", "-G", "16M")
+    adb("shell", "wm", "dismiss-keyguard", check=False)
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    find(r"Tap to choose files", 60)
+    starts = settle()
 
 
 def screen_starts():
@@ -541,8 +563,9 @@ def settings():
 
 adb("shell", "svc", "data", "disable")  # Wi-Fi only
 adb("logcat", "-G", "16M")
-settings_ok = settings()
-print("PASS all settings" if settings_ok else "FAIL settings")
+settings_ok = BACKGROUND or settings()
+if not BACKGROUND:
+    print("PASS all settings" if settings_ok else "FAIL settings")
 adb("install", "-r", APK)
 adb("logcat", "-c")
 adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
@@ -565,7 +588,10 @@ try:
         "shared text": shared_text,
         "widgets": widgets,
     }
+    background = ("asks for notifications", "phone to desktop", "background send", "background receive")
     for name, step in steps.items():
+        if BACKGROUND and name not in background or not BACKGROUND and name.startswith("background"):
+            continue
         try:
             ensure_wifi()
             try:

@@ -91,6 +91,10 @@ jobs:
   transfer-test:
     needs: [apk, desktop-peer]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [main, background]
     continue-on-error: true # a failed job shows red but sends no email
     timeout-minutes: 40
     steps:
@@ -128,11 +132,11 @@ jobs:
           export PULSE_SERVER=unix:/tmp/pulse.sock
           tar xf peer.tar
           python3 -m venv ~/pw && ~/pw/bin/pip install -q playwright && ~/pw/bin/playwright install --with-deps chromium firefox > /dev/null
-          ~/pw/bin/python tool/e2e_android.py app-release.apk "$PWD/bundle/phyle" e2e
+          ~/pw/bin/python tool/e2e_android.py app-release.apk "$PWD/bundle/phyle" e2e ${{ matrix.part == 'background' && 'background' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: transfer-test
+          name: transfer-test-${{ matrix.part }}
           path: |
             e2e/*.png
             e2e/*.txt
