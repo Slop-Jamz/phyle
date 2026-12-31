@@ -23,7 +23,7 @@ class PhyleConfig {
 
   /// The page that sends files from a web browser (source: docs/). The code
   /// goes after the #, which browsers never send to the web server.
-  static const String webSender = 'https://slop-jamz.github.io/phyle/';
+  static const String webSender = 'https://getphyle.com/';
 
   static const String privacyPage = '${webSender}privacy.html';
 

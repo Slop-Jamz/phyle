@@ -97,7 +97,7 @@ void main() {
     expect(find.text('Copy code'), findsOneWidget);
     await t.tap(find.text('Copy link'));
     await t.pump();
-    expect(copied, 'https://slop-jamz.github.io/phyle/#ABCD-1234');
+    expect(copied, 'https://getphyle.com/#ABCD-1234');
     await t.pump(const Duration(seconds: 3));
   });
 
@@ -199,7 +199,7 @@ void main() {
     await t.tap(find.text('Show QR code'));
     await t.pump();
     expect(controller.shared!().single.isText, isTrue);
-    expect(find.textContaining('/phyle/#get=ABCD-1234'), findsOneWidget);
+    expect(find.textContaining('getphyle.com/#get=ABCD-1234'), findsOneWidget);
     await t.tap(find.text('Stop'));
     await t.pump();
     expect(find.text('Show QR code'), findsOneWidget);
@@ -442,7 +442,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     await t.tap(find.text('View'));
     await t.pump(const Duration(seconds: 1));
-    expect(find.textContaining('phyle/privacy.html'), findsOneWidget);
+    expect(find.textContaining('getphyle.com/privacy.html'), findsOneWidget);
     expect(File('docs/privacy.html').existsSync(), isTrue);
     await t.tap(find.text('Close'));
     await t.pump(const Duration(seconds: 1));

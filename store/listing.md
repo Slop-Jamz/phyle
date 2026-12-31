@@ -6,9 +6,9 @@
 
 **Category**: Tools. **Contains ads**: no. **Price**: free.
 
-**Privacy policy**: https://slop-jamz.github.io/phyle/privacy.html
+**Privacy policy**: https://getphyle.com/privacy.html
 
-**Website**: https://slop-jamz.github.io/phyle/
+**Website**: https://getphyle.com/
 
 ## Full description (4000 max)
 

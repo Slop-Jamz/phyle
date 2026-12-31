@@ -23,7 +23,7 @@ it. Versions before 0.4 receive it as `Text.txt`.
 
 People without Phyle can send to someone who has it, from any current
 web browser: scan the QR code on the Receive screen, or open
-**[slop-jamz.github.io/phyle](https://slop-jamz.github.io/phyle/)** and
+**[getphyle.com](https://getphyle.com/)** and
 type the code. Files still go straight to the receiver. The page is in
 [`docs/`](docs/) and served by GitHub Pages.
 

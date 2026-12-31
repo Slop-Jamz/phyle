@@ -57,7 +57,7 @@ void main() {
   test('pasting', () {
     for (final pasted in [
       'ABCD-1234', 'abcd1234', ' abcd 1234 ', //
-      'https://slop-jamz.github.io/phyle/#ABCD-1234', 'the code is abcd 1234',
+      'https://getphyle.com/#ABCD-1234', 'the code is abcd 1234',
     ]) {
       expect(edit('|', '$pasted|'), 'ABCD-1234|', reason: pasted);
     }
