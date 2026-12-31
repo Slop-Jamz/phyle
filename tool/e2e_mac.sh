@@ -1,7 +1,7 @@
 #!/bin/bash
 # Opens the shipped Mac app, then transfers a file each way between a web
 # browser and Phyle's own code, inside the same sandbox as the shipped app.
-# Expects Phyle-macos.zip and peer.zip (see .github/workflows/mac-build.yml).
+# Expects Phyle-macos.zip, peer.zip and settings.zip (see .github/workflows/mac-build.yml).
 set -e
 sw_vers -productVersion; uname -m
 mkdir -p shots app peer
@@ -30,4 +30,8 @@ transfer "browser -> Mac, saved in Downloads/Phyle" receive photo.jpg "" downloa
 if grep -q 'remembers the folder: true' shots/receive.log; then echo 'PASS a chosen folder can be used again'; else echo 'FAIL a chosen folder can be used again'; failed=1; fi
 [ -e "$saved" ] || { mkdir -p ~/Downloads/Phyle; cp photo.jpg "$saved"; }
 transfer "Mac -> browser" share got.jpg get "$saved" got.jpg
+ditto -x -k settings.zip settings
+settings/Phyle.app/Contents/MacOS/Phyle > shots/settings.log 2>&1 || true
+grep -E '^(PASS|FAIL|settings:|#[0-9])' shots/settings.log || true
+if grep -q '^FAIL' shots/settings.log || ! grep -q 'settings: finished' shots/settings.log; then failed=1; tail -20 shots/settings.log; fi
 exit $failed

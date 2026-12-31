@@ -9,19 +9,24 @@ import 'mac_bridge.dart';
 
 enum Sound { request, done }
 
+/// For tests: hears of every sound, and whether the system took it.
+void Function(Sound sound, bool ok)? onSound;
+
 /// Plays a short chime. Never fails: a missing speaker is not an error.
 Future<void> playSound(Sound sound) async {
   final asset = 'assets/${sound.name}.wav';
+  var ok = false;
   try {
     if (Platform.isAndroid) {
-      await AndroidBridge.playSound(asset);
+      ok = await AndroidBridge.playSound(asset) ?? false;
     } else if (Platform.isMacOS) {
       final data = await rootBundle.load(asset);
-      await MacBridge.playSound(data.buffer.asUint8List());
+      ok = await MacBridge.playSound(data.buffer.asUint8List()) ?? false;
     } else if (Platform.isWindows) {
-      playOnWindows(asset);
+      ok = playOnWindows(asset);
     }
   } catch (_) {}
+  onSound?.call(sound, ok);
 }
 
 /// Whether Windows accepted the sound.

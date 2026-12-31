@@ -94,11 +94,16 @@ class PeerSession implements TransferLink {
               );
             }
           case 'answer':
+            // Only the first: DeviceIdentity relies on this being the
+            // answer in use.
+            if (_remoteSdp != null) break;
+            final sdp = message['sdp'] as String;
+            // Before the next step, during which the channel may open.
+            _remoteSdp = sdp;
+            _readMaxMessageSize(sdp);
             await _pc.setRemoteDescription(
-              RTCSessionDescription(message['sdp'] as String, 'answer'),
+              RTCSessionDescription(sdp, 'answer'),
             );
-            _remoteSdp = message['sdp'] as String;
-            _readMaxMessageSize(message['sdp'] as String);
             _remoteDescriptionSet = true;
             await _flushCandidates();
           case 'ice':

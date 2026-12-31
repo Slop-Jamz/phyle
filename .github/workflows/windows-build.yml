@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['lib/**', 'assets/**', 'test/**', 'windows/**', 'tool/mdns_check.*', 'tool/e2e_windows.ps1', 'pubspec.*', '.github/workflows/windows-build.yml']
+    paths: ['lib/**', 'assets/**', 'test/**', 'windows/**', 'tool/mdns_check.*', 'tool/e2e_windows.ps1', 'tool/e2e_settings.dart', 'pubspec.*', '.github/workflows/windows-build.yml']
 
 permissions:
   contents: read
@@ -60,6 +60,23 @@ jobs:
         continue-on-error: true # still scan and keep the build
         shell: pwsh
         run: tool\e2e_windows.ps1
+      - name: Every setting, in the real app
+        id: settings
+        timeout-minutes: 12
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          flutter build windows --release -t tool/e2e_settings.dart
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Process Phyle -ErrorAction SilentlyContinue | Stop-Process
+          $env:SETTINGS_LOG = "$pwd\settings.log"
+          Start-Process build\windows\x64\runner\Release\Phyle.exe
+          foreach ($i in 1..100) {
+            Start-Sleep 3
+            if ((Test-Path settings.log) -and (Select-String -Quiet 'settings: finished' settings.log)) { break }
+          }
+          Get-Content settings.log -Encoding utf8
+          if ((Select-String -Quiet '^FAIL' settings.log) -or -not (Select-String -Quiet 'settings: finished' settings.log)) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: windows-shots, path: shots}
@@ -84,5 +101,5 @@ jobs:
           path: dist
           if-no-files-found: error
       - name: Report the desktop checks
-        if: steps.desktop.outcome == 'failure'
+        if: steps.desktop.outcome == 'failure' || steps.settings.outcome == 'failure'
         run: exit 1

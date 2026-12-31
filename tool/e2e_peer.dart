@@ -2,6 +2,7 @@
 // Uses the app's own pairing, connection and transfer code, without the UI.
 //
 // PEER_MODE=send|receive|share (send to a web browser)  PEER_CODE=ABCD-1234  PEER_PATH=<file or folder>
+// PEER_LIMIT=<most bytes per second to receive, if any>
 import 'dart:convert';
 import 'dart:io';
 
@@ -69,9 +70,14 @@ Future<void> main() async {
       await signaling.peerJoined;
       final session = await PeerSession.connectAsReceiver(signaling);
       log('connected');
+      final watch = Stopwatch();
       final saved = await TransferEngine.receiveFiles(
         session: session,
-        decide: (_) async => true,
+        decide: (_) async {
+          watch.start();
+          return true;
+        },
+        limit: int.tryParse(env['PEER_LIMIT'] ?? ''),
         onProgress: (_) {},
         isCancelled: () => false,
         // "downloads": wherever the app itself saves on this system.
@@ -80,6 +86,7 @@ Future<void> main() async {
       for (final item in saved.where((f) => f.text != null)) {
         log('text ${jsonEncode(item.text)}');
       }
+      log('took ${watch.elapsed.inSeconds} seconds');
       log('received ${saved.map((f) => f.savedPath).join(', ')}');
       await session.close();
     }

@@ -172,7 +172,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "playSound" -> {
                         playSound(call.arguments as String)
-                        result.success(null)
+                        result.success(true)
                     }
                     else -> result.notImplemented()
                 }

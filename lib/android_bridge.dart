@@ -46,8 +46,8 @@ class AndroidBridge {
     return _call<void>('ready');
   }
 
-  static Future<void> playSound(String asset) =>
-      _call<void>('playSound', asset);
+  /// Whether it plays.
+  static Future<bool?> playSound(String asset) => _call('playSound', asset);
 
   /// Android pauses apps when the screen turns off, which would break a
   /// running transfer.

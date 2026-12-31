@@ -2,6 +2,7 @@
 # A web browser on the same network as a desktop Phyle whose firewall blocks
 # incoming connections, as Windows does. Usage: <peer executable> [chromium|firefox] [silent] [get]
 # get: the browser receives from the desktop peer instead.
+# PEER_LIMIT=4000000 also checks that the browser keeps to that many bytes a second.
 # silent: the browser never answers when asked for its address.
 set -e
 peer=$1; dir=$(mktemp -d); code="TEST-$((RANDOM % 9000 + 1000))"
@@ -40,6 +41,11 @@ timeout 150 sudo ip netns exec phone sudo -u "$USER" env HOME="$HOME" ~/pw/bin/p
 sleep 3 # the peer finishes writing its log
 sudo iptables -L INPUT -v -n | grep home0
 grep '^peer:' "$dir/log" | cut -c1-300 || true
+took=$(sed -n 's/^peer: took \([0-9]*\) seconds/\1/p' "$dir/log")
+if [ -n "${PEER_LIMIT:-}" ] && { [ "${took:-0}" -lt 4 ] || [ "$took" -gt 9 ]; }; then
+  echo "FAIL ${2:-chromium} keeps to the receiving limit: 20 MB took ${took:-?} s, not 5"; exit 1
+fi
+[ -z "${PEER_LIMIT:-}" ] || echo "PASS ${2:-chromium} keeps to the receiving limit: 20 MB took $took s"
 if [ $ok = 1 ] && cmp "$dir/photo.jpg" "$dir/in/photo.jpg"; then
   echo "PASS ${2:-chromium} ${3:-} ${4:+<}-> firewalled desktop on the same network"
 else

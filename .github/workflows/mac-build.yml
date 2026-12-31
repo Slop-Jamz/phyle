@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['lib/**', 'assets/**', 'macos/**', 'pubspec.*', 'tool/e2e_mac.sh', 'tool/e2e_peer.dart', '.github/workflows/mac-build.yml']
+    paths: ['lib/**', 'assets/**', 'macos/**', 'pubspec.*', 'tool/e2e_mac.sh', 'tool/e2e_peer.dart', 'tool/e2e_settings.dart', '.github/workflows/mac-build.yml']
 
 permissions:
   contents: read
@@ -31,6 +31,8 @@ jobs:
           mkdir -p out
           flutter build macos --release -t tool/e2e_peer.dart
           ditto -c -k --keepParent build/macos/Build/Products/Release/Phyle.app out/peer.zip
+          flutter build macos --release -t tool/e2e_settings.dart
+          ditto -c -k --keepParent build/macos/Build/Products/Release/Phyle.app out/settings.zip
       - name: Build the app
         run: |
           flutter build macos --release
@@ -45,7 +47,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: Phyle-mac, path: out/Phyle-macos.zip, if-no-files-found: error}
       - uses: actions/upload-artifact@v4
-        with: {name: mac-peer, path: out/peer.zip, if-no-files-found: error}
+        with: {name: mac-peer, path: 'out/[ps]e*.zip', if-no-files-found: error}
 
   test:
     needs: build

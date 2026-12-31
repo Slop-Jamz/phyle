@@ -22,6 +22,10 @@ constexpr UINT kMenuQuit = 2;
 
 constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+// Where Task Manager notes the start-up apps switched off there.
+constexpr wchar_t kApprovedKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
+    L"\\StartupApproved\\Run";
 constexpr const wchar_t* kMenuKeys[] = {
     L"Software\\Classes\\*\\shell\\Phyle",
     L"Software\\Classes\\Directory\\shell\\Phyle",
@@ -62,6 +66,8 @@ bool SetLaunchAtLogin(bool on) {
   if (on) {
     return SetText(kRunKey, L"Phyle", L"\"" + ExePath() + L"\" --background");
   }
+  // Or switching it on again here would still not start it.
+  RegDeleteKeyValue(HKEY_CURRENT_USER, kApprovedKey, L"Phyle");
   const LSTATUS result =
       RegDeleteKeyValue(HKEY_CURRENT_USER, kRunKey, L"Phyle");
   return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;

@@ -395,12 +395,31 @@ def settle():
     return seen
 
 
+def settings():
+    """tool/e2e_settings.dart, which stands in for the app and is removed again."""
+    apk = os.path.join(os.path.dirname(os.path.abspath(APK)), "settings-test.apk")
+    adb("install", "-r", apk)
+    adb("logcat", "-c")
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    end, lines = time.time() + 270, []
+    while time.time() < end and not any("settings: finished" in l for l in lines):
+        time.sleep(3)
+        lines = [l.split("flutter : ", 1)[-1] for l in adb("logcat", "-d", check=False).splitlines() if " flutter : " in l]
+    lines = lines[next((i for i, l in reversed(list(enumerate(lines))) if "Appearance: Dark" in l), 0):]  # after a reload
+    print("\n".join(l for l in lines if re.match("PASS|FAIL|settings|#", l)))
+    shot("0-settings-test")
+    adb("uninstall", APP)
+    return any("settings: finished" in l for l in lines) and not any(l.startswith("FAIL") for l in lines)
+
+
 adb("shell", "svc", "data", "disable")  # Wi-Fi only
-adb("install", "-r", APK)
 adb("logcat", "-G", "16M")
+settings_ok = settings()
+print("PASS all settings" if settings_ok else "FAIL settings")
+adb("install", "-r", APK)
 adb("logcat", "-c")
 adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
-failed = False
+failed = not settings_ok
 try:
     find(r"Tap to choose files", 60)
     starts = settle()
