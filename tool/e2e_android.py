@@ -30,6 +30,7 @@ class Node:
 
 def nodes():
     for _ in range(5):
+        adb("shell", "rm", "-f", "/sdcard/ui.xml", check=False)  # it stays if a new one fails
         adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
         try:
             root = ET.fromstring(adb("exec-out", "cat", "/sdcard/ui.xml", binary=True))
@@ -370,6 +371,12 @@ def service():
     return "isForeground=true" in seen
 
 
+def posted():
+    """Phyle's notifications, as Android lists them."""
+    seen = adb("shell", "dumpsys", "notification", "--noredact", check=False)
+    return "\n".join(l for l in seen.splitlines() if "android.title=" in l or "android.text=" in l)
+
+
 def wait_for_no_service(what):
     end = time.time() + 20
     while service():
@@ -393,7 +400,7 @@ def screen(on):
 
 def press(title, label):
     """A button of the notification with that title, unfolded if need be."""
-    exact = rf"(?i)^\s*{label}\s*$"
+    exact = rf"(?i)^\s*({label}\s*)+$"  # text and description
     for _ in range(4):
         if button := find(exact, 2, required=False):
             return tap(button)
@@ -456,11 +463,17 @@ def background_send():
     code = "TEST-" + str(int.from_bytes(os.urandom(2), "big") % 9000 + 1000)
     p = peer("receive", code, received, limit=300_000)
     send_with_code(code)
-    find(r"\d+%|of \d[\d.]* MB", 60)
+    # Progress moves all the time, and a moving screen can't be read.
+    end = time.time() + 60
+    while "Sending to" not in posted():
+        if time.time() > end:
+            raise RuntimeError("no notification of the transfer")
+        time.sleep(1)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(3)
     assert service(), "no background service"
+    assert "Sending to" in posted(), "no notification after leaving"
     notifications(True)
-    find(r"Sending to", 10)
     shot("23-sending-notification")
     notifications(False)
     screen(False)
