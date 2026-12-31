@@ -155,7 +155,15 @@ def web_to_phone(browser_name):
     for name, data in zip(names, (big, empty)):
         open(f"{OUT}/{name}", "wb").write(data)
     with sync_playwright() as p:
-        browser = getattr(p, browser_name).launch()
+        # The emulator has a private network of its own, which mDNS cannot
+        # cross. e2e_browser_lan.py covers browsers that hide their address.
+        shown = os.environ.get("BROWSER_ADDRESS", "shown") == "shown"
+        options = {}
+        if shown and browser_name == "chromium":
+            options["args"] = ["--disable-features=WebRtcHideLocalIpsWithMdns"]
+        elif shown:
+            options["firefox_user_prefs"] = {"media.peerconnection.ice.obfuscate_host_addresses": False}
+        browser = getattr(p, browser_name).launch(**options)
         page = browser.new_page(viewport={"width": 390, "height": 844})
         page.on("console", lambda m: print("browser:", m.text))
         try:
@@ -170,6 +178,10 @@ def web_to_phone(browser_name):
             page.wait_for_selector("text=Sent 2 files", timeout=120000)
             print(f"{browser_name}: {time.time() - started:.1f}s")
             find(r"Received 2 files", 30)
+        except Exception:
+            page.wait_for_timeout(15000)  # let the page give up and say why
+            print("page says:", page.text_content("#detail"))
+            raise
         finally:
             page.screenshot(path=f"{OUT}/web-{browser_name}.png")
             browser.close()

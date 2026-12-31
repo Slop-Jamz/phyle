@@ -6,11 +6,17 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 20
-    strategy: {fail-fast: false, matrix: {attempt: [1, 2, 3]}}
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3]
+        kind: [old-hidden, new-hidden, new-shown]
+    env:
+      BROWSER_ADDRESS: ${{ endsWith(matrix.kind, 'shown') && 'shown' || 'hidden' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: apk, run-id: '52904748725', github-token: '${{ github.token }}'}
+        with: {name: apk, run-id: "${{ startsWith(matrix.kind, 'old') && '52898829473' || '52904748725' }}", github-token: '${{ github.token }}'}
       - uses: actions/download-artifact@v4
         with: {name: peer, run-id: '52904748725', github-token: '${{ github.token }}'}
       - run: sha256sum app-release.apk
@@ -46,3 +52,6 @@ jobs:
           tar xf peer.tar
           python3 -m venv ~/pw && ~/pw/bin/pip install -q playwright && ~/pw/bin/playwright install --with-deps chromium firefox > /dev/null
           ~/pw/bin/python tool/e2e_android.py app-release.apk "$PWD/bundle/phyle" e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'phone-${{ matrix.kind }}-${{ matrix.attempt }}', path: e2e/logcat.txt}
