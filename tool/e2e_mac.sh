@@ -8,8 +8,23 @@ mkdir -p shots app peer
 ditto -x -k Phyle-macos.zip app; ditto -x -k peer.zip peer
 codesign --verify --deep --strict app/Phyle.app
 
-open -n app/Phyle.app; sleep 15
-pid=$(pgrep -f app/Phyle.app/Contents/MacOS/Phyle) || { echo "FAIL the app closed by itself"; cat ~/Library/Logs/DiagnosticReports/Phyle* 2>/dev/null | head -80; exit 1; }
+# Three times, with a reason when it fails: this is the shipped app itself.
+running() { pgrep -f app/Phyle.app/Contents/MacOS/Phyle; }
+for try in 1 2 3; do
+  open -n app/Phyle.app
+  for i in $(seq 60); do running > /dev/null && break; sleep 1; done
+  echo "opening $try: started after about $i s"
+  sleep 15
+  if ! pid=$(running); then
+    echo "FAIL the app closed by itself (opening $try)"
+    sleep 20  # crash reports are written late
+    ls -la ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null || true
+    cat ~/Library/Logs/DiagnosticReports/Phyle* 2>/dev/null | head -120 || true
+    log show --last 2m --style compact --predicate 'process == "Phyle" OR eventMessage CONTAINS "Phyle"' 2>/dev/null | tail -80 || true
+    exit 1
+  fi
+  [ $try = 3 ] || { kill $pid; sleep 3; }
+done
 screencapture -x shots/app.png || true
 echo "PASS the app opens and stays open"
 kill "$pid"; sleep 2
