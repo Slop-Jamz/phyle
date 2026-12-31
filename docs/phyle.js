@@ -247,6 +247,24 @@ class Peer {
     };
   }
 
+  /** What to report when this fails. Holds no addresses and no code. */
+  summary() {
+    const kinds = (sdp) => {
+      const found = [...(sdp || '').matchAll(/^a=candidate:\S+ \d+ (\S+) \d+ (\S+) \d+ typ (\S+)/gm)]
+        .map(([, protocol, address, type]) => `${type}/${protocol.toLowerCase()}${
+          address.endsWith('.local') ? '/hidden' : address.includes(':') ? '/v6' : ''}`);
+      return [...new Set(found)].sort().join(' ') || 'none';
+    };
+    return [
+      `pairing ${this.meeting.reachedBroker ? 'online' : 'offline'}`,
+      `device ${this.meeting.peer ? 'found' : 'not found'}`,
+      `answer ${this.remoteReady ? 'yes' : 'no'}`,
+      `ours: ${kinds(this.pc.localDescription?.sdp)}`,
+      `theirs: ${kinds(this.pc.remoteDescription?.sdp)}`,
+      `link ${this.pc.iceConnectionState}`,
+    ].join(' · ');
+  }
+
   lost() {
     this.gone = true;
     this.wake();
@@ -510,7 +528,8 @@ async function start() {
     try {
       if (active && !active.gone && active.channel?.readyState === 'open') active.tell({ t: 'cancel' });
     } catch { /* already gone */ }
-    show(e instanceof Problem ? e.message : 'Something went wrong. Please try again.', '', { state: 'bad' });
+    show(e instanceof Problem ? e.message : 'Something went wrong. Please try again.',
+      active && !active.cancelled ? `Details: ${active.summary()}` : '', { state: 'bad' });
   } finally {
     const peer = active;
     active = null;

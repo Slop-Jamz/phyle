@@ -15,6 +15,9 @@ if ! ip netns list | grep -q phone; then
   sudo sysctl -qw net.ipv4.ip_forward=1
   sudo iptables -t nat -A POSTROUTING -s 10.9.0.0/24 ! -o home0 -j MASQUERADE
   sudo iptables -I FORWARD -i home0 -j ACCEPT; sudo iptables -I FORWARD -o home0 -j ACCEPT
+  # Many systems cannot look up .local names; make sure this is one of them.
+  grep '^hosts' /etc/nsswitch.conf
+  sudo sed -i 's/^hosts:.*/hosts: files dns/' /etc/nsswitch.conf
   # The firewall: only replies get in, plus mDNS answers.
   sudo iptables -A INPUT -i home0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   sudo iptables -A INPUT -i home0 -p udp --sport 5353 -j ACCEPT
@@ -26,6 +29,7 @@ sleep 6
 chmod -R a+rX "$dir"
 sudo ip netns exec phone sudo -u "$USER" env HOME="$HOME" ~/pw/bin/python "$(dirname "$0")/e2e_browser_lan.py" "$code" "$dir/photo.jpg" && ok=1 || ok=0
 if [ $ok = 1 ]; then wait $pid || true; else kill $pid 2>/dev/null || true; fi
+sudo iptables -L INPUT -v -n | grep home0
 grep '^peer:' "$dir/log" | cut -c1-300 || true
 if [ $ok = 1 ] && cmp "$dir/photo.jpg" "$dir/in/photo.jpg"; then
   echo "PASS browser -> firewalled desktop on the same network"
