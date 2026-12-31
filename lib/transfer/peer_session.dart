@@ -5,6 +5,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../config.dart';
 import '../signaling/signaling_channel.dart';
+import 'mdns_candidate.dart';
 import 'transfer_link.dart';
 
 /// One WebRTC peer connection with a single ordered data channel.
@@ -83,8 +84,12 @@ class PeerSession implements TransferLink {
             _remoteDescriptionSet = true;
             await _flushCandidates();
           case 'ice':
+            final line = await resolveMdnsCandidate(
+              message['candidate'] as String? ?? '',
+            );
+            if (line == null || _closed) return;
             final candidate = RTCIceCandidate(
-              message['candidate'] as String?,
+              line,
               message['sdpMid'] as String?,
               (message['sdpMLineIndex'] as num?)?.toInt(),
             );
