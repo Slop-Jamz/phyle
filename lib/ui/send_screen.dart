@@ -113,6 +113,14 @@ class _SendScreenState extends State<SendScreen> {
             icon: const Icon(Icons.qr_code_2, size: 20),
             label: const Text('Show QR code'),
           ),
+          if (items.isEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Choose files or type text first.',
+              textAlign: TextAlign.center,
+              style: soft,
+            ),
+          ],
           if (tooBig) ...[
             const SizedBox(height: 10),
             Text(

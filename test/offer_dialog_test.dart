@@ -172,6 +172,7 @@ void main() {
       ),
     );
     expect(button().onPressed, isNull);
+    expect(find.text('Choose files or type text first.'), findsOneWidget);
     await t.enterText(find.byType(TextField).first, 'hi');
     await t.pump();
     await t.tap(find.text('Show QR code'));

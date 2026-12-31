@@ -1,0 +1,75 @@
+name: Mac build
+
+# Builds the app for Apple and Intel Macs, then opens it and transfers files
+# with a web browser on both kinds. It does not publish anything. The app is
+# not signed with an Apple developer account, so macOS warns on first open.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['lib/**', 'macos/**', 'pubspec.*', 'tool/e2e_mac.sh', 'tool/e2e_peer.dart', '.github/workflows/mac-build.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    continue-on-error: true # a failed job shows red but sends no email
+    timeout-minutes: 45
+    env:
+      FLUTTER_VERSION: 3.50.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter
+        run: |
+          git clone --depth 1 --branch $FLUTTER_VERSION https://github.com/flutter/flutter.git ~/flutter
+          echo ~/flutter/bin >> $GITHUB_PATH
+      - run: flutter pub get --enforce-lockfile
+      - name: Build the transfer test's peer
+        run: |
+          mkdir -p out
+          flutter build macos --release -t tool/e2e_peer.dart
+          ditto -c -k --keepParent build/macos/Build/Products/Release/Phyle.app out/peer.zip
+      - name: Build the app
+        run: |
+          flutter build macos --release
+          app=build/macos/Build/Products/Release/Phyle.app
+          lipo -archs $app/Contents/MacOS/Phyle | tee archs
+          grep -q arm64 archs && grep -q x86_64 archs
+          codesign --verify --deep --strict --verbose=2 $app
+          codesign -d --entitlements - $app
+          # ditto keeps the links inside frameworks; plain zip breaks the app.
+          ditto -c -k --keepParent $app out/Phyle-mac.zip
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with: {name: Phyle-mac, path: out/Phyle-mac.zip, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        with: {name: mac-peer, path: out/peer.zip, if-no-files-found: error}
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: Phyle-mac}
+      - uses: actions/download-artifact@v4
+        with: {name: mac-peer}
+      - name: Install a browser
+        run: |
+          python3 -m venv ~/pw
+          ~/pw/bin/pip install -q playwright
+          ~/pw/bin/playwright install chromium > /dev/null
+      - name: Open the app and transfer files
+        timeout-minutes: 10
+        run: tool/e2e_mac.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'mac-test-${{ matrix.os }}', path: shots}

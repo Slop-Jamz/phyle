@@ -60,7 +60,8 @@ Future<void> main() async {
         decide: (_) async => true,
         onProgress: (_) {},
         isCancelled: () => false,
-        saveTo: Directory(path),
+        // "downloads": wherever the app itself saves on this system.
+        saveTo: path == 'downloads' ? null : Directory(path),
       );
       for (final item in saved.where((f) => f.text != null)) {
         log('text ${jsonEncode(item.text)}');

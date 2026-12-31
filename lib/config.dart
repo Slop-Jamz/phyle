@@ -14,7 +14,7 @@ class PhyleConfig {
 
   /// Shown when a web browser reports why it could not connect.
   /// Keep in step with pubspec.yaml (a test checks).
-  static const String version = '0.5.0';
+  static const String version = '0.5.1';
 
   /// Optional: use your own relay (see relay/README.md) instead of the
   /// public brokers. Both devices need a build with the same setting:
