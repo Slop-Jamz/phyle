@@ -51,7 +51,7 @@ Firewall asks.
 
 ## Download (Mac, macOS 12 or newer)
 
-**[Download Phyle for Mac](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-mac.zip)**
+**[Download Phyle for Mac](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-macos.zip)**
 (Apple chip and Intel), open the zip, and move `Phyle` to Applications.
 
 The app is not checked by Apple, so macOS blocks it the first time. Try to
