@@ -433,6 +433,22 @@ void main() {
     );
   });
 
+  testWidgets('the privacy policy can be read in the app', (t) async {
+    t.view.physicalSize = const Size(1100, 1400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(PhyleApp(controller: _FakeController()));
+    await t.tap(find.text('Settings').last);
+    await t.pump(const Duration(seconds: 1));
+    await t.tap(find.text('View'));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.textContaining('phyle/privacy.html'), findsOneWidget);
+    expect(File('docs/privacy.html').existsSync(), isTrue);
+    await t.tap(find.text('Close'));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Copy link'), findsNothing);
+  });
+
   test('settings survive a restart, and damage', () {
     const settings = Settings(
       saveLocation: SaveLocation(label: 'a', path: '/a', token: 't'),

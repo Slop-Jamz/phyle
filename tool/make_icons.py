@@ -106,4 +106,5 @@ adaptive.write_text(
 save(tile(256), "assets/icon.png")  # in the app
 save(tile(112), "docs/icon.png")  # on the web page
 save(square(180, 0.72), "docs/icon-home.png")  # iPhone home screen, which rounds it
+save(square(512, 0.72), "store/icon-512.png")  # Google Play, which rounds it
 print("background", ABOVE, BELOW, "drawing", (LEFT, TOP, RIGHT, BOTTOM))

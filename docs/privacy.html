@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'">
+<meta name="color-scheme" content="light dark">
+<title>Phyle privacy policy</title>
+<link rel="icon" href="icon.png">
+<style>
+:root { --bg:#f7f8fa; --text:#171a20; --soft:#5b6270; --accent:#0b66d0 }
+@media (prefers-color-scheme: dark) { :root { --bg:#1b1e24; --text:#f0f2f6; --soft:#a9b0bc; --accent:#62a3ff } }
+body { margin:0; background:var(--bg); color:var(--text); font:17px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif }
+main { max-width:640px; margin:0 auto; padding:28px 20px 60px }
+img { width:40px; height:40px; vertical-align:middle; margin-right:10px }
+h1 { font-size:28px; line-height:1.2 } h2 { font-size:20px; margin:30px 0 6px }
+p { margin:0 0 12px } .soft { color:var(--soft) } a { color:var(--accent) }
+</style>
+</head>
+<body><main>
+<h1><img src="icon.png" alt="">Phyle privacy policy</h1>
+<p class="soft">By Slop Jamz, the maker of Phyle. Last changed December 31, 2026. It covers the Phyle apps and the web page at slop-jamz.github.io/phyle.</p>
+<p><b>In short:</b> Phyle has no account, no ads and no tracking. We, the makers, receive nothing from your device.</p>
+
+<h2>Your files and text</h2>
+<p>They go straight from one device to the other, encrypted in transit. They are never uploaded to or stored on a server, and we cannot see them. The person you send to receives the files, their names and sizes, and your device's name.</p>
+
+<h2>Connecting two devices</h2>
+<p>On the same Wi-Fi, devices find each other directly. While Phyle is ready to receive, other devices on that network can see your device's name.</p>
+<p>On different networks, and with the web page, the two devices first meet on public pairing servers run by EMQX, HiveMQ and Eclipse Mosquitto. The messages there are encrypted with a key made from the code. A server run by Google (STUN) tells each device its own internet address. These companies can see your IP address and when you connect, but not your files, their names or the code. We do not control how long they keep this. The other device also learns your IP address, because the two connect directly.</p>
+<p>The app contacts the pairing servers whenever it is ready to receive with a code.</p>
+
+<h2>What stays on your device</h2>
+<p>Phyle saves on your device: received files, the history of transfers, your device's name, your settings, the devices you always accept, and a key that proves which device you are. None of it is sent to us. On Android it is left out of cloud backups.</p>
+
+<h2>Permissions on Android</h2>
+<p>Phyle uses the internet and Wi-Fi to find devices and move files. It does not ask for your location, contacts, camera, microphone or all your files. It only opens files that you choose or share with it.</p>
+
+<h2>Deleting your data</h2>
+<p>Clear the history on the History screen. Uninstalling Phyle removes its history, settings and key on Android. Received files stay in your folder until you delete them. We hold no data about you, so there is nothing for us to delete.</p>
+
+<h2>The web page</h2>
+<p>It is hosted by GitHub Pages. GitHub, like any web host, sees the IP address of visitors; see the <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub privacy statement</a>. The page uses no cookies and does not save anything.</p>
+
+<h2>Children</h2>
+<p>Phyle is a general tool and is not aimed at children.</p>
+
+<h2>Changes and questions</h2>
+<p>Changes appear on this page with a new date. Ask questions at <a href="https://github.com/Slop-Jamz/phyle/issues">github.com/Slop-Jamz/phyle/issues</a>.</p>
+</main></body>
+</html>

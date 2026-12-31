@@ -32,6 +32,8 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: flutter build apk --release
+      - name: Build for Google Play
+        run: flutter build appbundle --release
       - name: Build the settings test
         run: |
           mkdir -p out && cp build/app/outputs/flutter-apk/app-release.apk out/
@@ -43,6 +45,8 @@ jobs:
           name: apk
           path: out/app-release.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with: {name: play-bundle, path: build/app/outputs/bundle/release/app-release.aab, if-no-files-found: error}
       - uses: actions/upload-artifact@v4
         with: {name: settings-test, path: out/settings-test.apk, if-no-files-found: error}
 

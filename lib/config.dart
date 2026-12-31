@@ -14,7 +14,7 @@ class PhyleConfig {
 
   /// Shown when a web browser reports why it could not connect.
   /// Keep in step with pubspec.yaml (a test checks).
-  static const String version = '2.0.0';
+  static const String version = '2.0.1';
 
   /// Optional: use your own relay (see relay/README.md) instead of the
   /// public brokers. Both devices need a build with the same setting:
@@ -24,6 +24,8 @@ class PhyleConfig {
   /// The page that sends files from a web browser (source: docs/). The code
   /// goes after the #, which browsers never send to the web server.
   static const String webSender = 'https://slop-jamz.github.io/phyle/';
+
+  static const String privacyPage = '${webSender}privacy.html';
 
   /// Null when using an own relay: the page only knows the public brokers.
   static String? webLink(String code) =>

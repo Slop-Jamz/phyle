@@ -233,6 +233,19 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
         ],
+        const SizedBox(height: 12),
+        GroupCard(
+          child: _Row(
+            icon: Icons.shield_outlined,
+            title: 'Privacy',
+            subtitle: 'No account, no tracking, no uploads',
+            onTap: () => _showPrivacy(context),
+            trailing: OutlinedButton(
+              onPressed: () => _showPrivacy(context),
+              child: const Text('View'),
+            ),
+          ),
+        ),
         const SizedBox(height: 24),
         Text(
           'Phyle ${PhyleConfig.version}',
@@ -242,6 +255,45 @@ class SettingsScreen extends StatelessWidget {
       ],
     );
   }
+
+  // Keep in step with docs/privacy.html.
+  Future<void> _showPrivacy(BuildContext context) => showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Privacy'),
+      content: const SingleChildScrollView(
+        child: Text(
+          'Phyle has no account, no ads and no tracking. Its makers receive '
+          'nothing from your device.\n\n'
+          'Files and text go straight to the other device, encrypted. They '
+          'are never stored on a server.\n\n'
+          'To connect devices, Phyle uses public pairing servers (EMQX, '
+          'HiveMQ and Mosquitto) and a Google server that tells a device its '
+          'own internet address. They can see your IP address, but not your '
+          'files, their names or the code. The device you connect to also '
+          'sees your IP address.\n\n'
+          'On the same Wi-Fi, devices with Phyle open can see your device '
+          'name.\n\n'
+          'Your history, settings and trusted devices stay on this device. '
+          'Clear history in History, or remove everything by uninstalling '
+          'Phyle.\n\n'
+          'Full policy: ${PhyleConfig.privacyPage}',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Clipboard.setData(
+            const ClipboardData(text: PhyleConfig.privacyPage),
+          ),
+          child: const Text('Copy link'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
 
   Future<void> _addWidget(BuildContext context, String which) async {
     final asked = await AndroidBridge.addWidget(which);
