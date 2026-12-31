@@ -61,6 +61,9 @@ class PhyleController extends ChangeNotifier {
   String? statusMessage;
   String? errorMessage;
   IncomingOffer? pendingOffer;
+
+  /// Text that just arrived, until the app has shown it.
+  HistoryEntry? receivedText;
   Completer<bool>? _offerDecision;
   bool _cancelRequested = false;
   PeerSession? _activeSession;
@@ -225,10 +228,12 @@ class PhyleController extends ChangeNotifier {
       );
       pendingOffer = null;
       _addHistory(saved);
+      final texts = saved.where((f) => f.text != null);
+      receivedText = texts.firstOrNull;
       phase = SessionPhase.done;
       statusMessage = saved.isEmpty
           ? 'Transfer declined.'
-          : 'Received ${saved.length} file${saved.length == 1 ? '' : 's'}.';
+          : 'Received ${describeItems(saved.length - texts.length, texts.length)}.';
     } catch (e) {
       phase = SessionPhase.error;
       errorMessage = _friendlyError(e);
@@ -311,7 +316,7 @@ class PhyleController extends ChangeNotifier {
         files
             .map(
               (f) => HistoryEntry(
-                fileName: f.name,
+                fileName: f.isText ? 'Text' : f.name,
                 size: f.size,
                 peerName: peerName,
                 direction: TransferDirection.sent,
@@ -321,8 +326,9 @@ class PhyleController extends ChangeNotifier {
             .toList(),
       );
       phase = SessionPhase.done;
+      final texts = files.where((f) => f.isText).length;
       statusMessage =
-          'Sent ${files.length} file${files.length == 1 ? '' : 's'} to $peerName.';
+          'Sent ${describeItems(files.length - texts, texts)} to $peerName.';
     } catch (e) {
       phase = SessionPhase.error;
       errorMessage = _friendlyError(e);

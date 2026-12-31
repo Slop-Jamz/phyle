@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
@@ -32,14 +33,48 @@ class _PhyleAppState extends State<PhyleApp> {
   void initState() {
     super.initState();
     _controller.addListener(_maybeShowOffer);
+    _controller.addListener(_maybeShowText);
     _controller.init();
   }
 
   @override
   void dispose() {
     _controller.removeListener(_maybeShowOffer);
+    _controller.removeListener(_maybeShowText);
     _controller.dispose();
     super.dispose();
+  }
+
+  void _maybeShowText() {
+    final received = _controller.receivedText;
+    final navigator = _navigatorKey.currentState;
+    if (received == null || !mounted || navigator == null) return;
+    _controller.receivedText = null;
+    showDialog<void>(
+      context: navigator.context,
+      barrierDismissible: false, // Closing loses the text.
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Text from ${received.peerName}'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 320),
+          child: SingleChildScrollView(child: SelectableText(received.text!)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: received.text!));
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+            },
+            icon: const Icon(Icons.copy_outlined, size: 18),
+            label: const Text('Copy'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _maybeShowOffer() {
@@ -56,6 +91,8 @@ class _PhyleAppState extends State<PhyleApp> {
     }
     if (_offerDialogOpen) return;
     _offerDialogOpen = true;
+    final texts = offer.files.where((f) => f.isText).length;
+    final files = offer.files.length - texts;
     showDialog<void>(
       context: navigator.context,
       barrierDismissible: false,
@@ -63,7 +100,7 @@ class _PhyleAppState extends State<PhyleApp> {
         icon: const Icon(Icons.file_download_outlined, size: 36),
         title: Text(
           '${offer.peerName} wants to send you '
-          '${offer.files.length} file${offer.files.length == 1 ? '' : 's'}',
+          '${describeItems(files, texts)}',
         ),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 280),
@@ -77,11 +114,16 @@ class _PhyleAppState extends State<PhyleApp> {
                     padding: const EdgeInsets.symmetric(vertical: 3),
                     child: Row(
                       children: [
-                        const Icon(Icons.insert_drive_file_outlined, size: 18),
+                        Icon(
+                          file.isText
+                              ? Icons.notes_outlined
+                              : Icons.insert_drive_file_outlined,
+                          size: 18,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            file.name,
+                            file.isText ? 'Text' : file.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -92,8 +134,10 @@ class _PhyleAppState extends State<PhyleApp> {
                   ),
                 const SizedBox(height: 12),
                 Text(
-                  'Total ${formatBytes(offer.totalBytes)}. '
-                  'Files save to your Downloads/Phyle folder.',
+                  files == 0
+                      ? 'You can read and copy it here. It is not saved.'
+                      : 'Total ${formatBytes(offer.totalBytes)}. '
+                            'Files save to your Downloads/Phyle folder.',
                 ),
               ],
             ),

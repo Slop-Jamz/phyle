@@ -1,33 +1,68 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
-/// A file queued to send (a real path on disk; never loaded into memory).
+/// Text up to this size is shown on the other device; longer text arrives
+/// as a file instead.
+const int maxTextBytes = 1024 * 1024;
+
+/// A file queued to send (a real path on disk; never loaded into memory),
+/// or text typed or pasted into the text box.
 class QueuedFile {
-  const QueuedFile({
-    required this.path,
-    required this.name,
-    required this.size,
-  });
+  const QueuedFile({required this.path, required this.name, required this.size})
+    : textBytes = null;
+
+  QueuedFile._text(Uint8List bytes)
+    : path = '',
+      name = 'Text.txt',
+      size = bytes.length,
+      textBytes = bytes;
+
+  factory QueuedFile.text(String text) => QueuedFile._text(utf8.encode(text));
+
+  final Uint8List? textBytes;
+  bool get isText => textBytes != null;
 
   final String path;
   final String name;
   final int size;
 
-  Map<String, dynamic> toWire() => {'name': name, 'size': size};
+  /// Versions before 0.4 ignore 'text' and save Text.txt.
+  Map<String, dynamic> toWire() => {
+    'name': name,
+    'size': size,
+    if (isText && size <= maxTextBytes) 'text': true,
+  };
 }
 
 /// A file a peer wants to send us, as announced on the data channel.
 class OfferedFile {
-  const OfferedFile({required this.name, required this.size});
+  const OfferedFile({
+    required this.name,
+    required this.size,
+    this.isText = false,
+  });
 
   factory OfferedFile.fromWire(Map<String, dynamic> json) => OfferedFile(
     name: json['name'] as String? ?? 'file',
     size: (json['size'] as num?)?.toInt() ?? 0,
+    isText:
+        json['text'] == true &&
+        ((json['size'] as num?)?.toInt() ?? 0) <= maxTextBytes,
   );
 
   final String name;
   final int size;
+
+  /// Text to show, rather than a file to save.
+  final bool isText;
 }
+
+/// "2 files", "text" or "1 file and text".
+String describeItems(int files, int texts) => [
+  if (files > 0) '$files file${files == 1 ? '' : 's'}',
+  if (texts > 0) 'text',
+].join(' and ');
 
 /// A Phyle device found on the local network.
 class NearbyDevice {
@@ -67,6 +102,7 @@ class HistoryEntry {
     required this.direction,
     required this.at,
     this.savedPath,
+    this.text,
   });
 
   factory HistoryEntry.fromJson(Map<String, dynamic> json) => HistoryEntry(
@@ -86,6 +122,9 @@ class HistoryEntry {
   final TransferDirection direction;
   final DateTime at;
   final String? savedPath;
+
+  /// Text that just arrived. Never written to disk with the history.
+  final String? text;
 
   Map<String, dynamic> toJson() => {
     'fileName': fileName,

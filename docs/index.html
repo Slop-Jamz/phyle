@@ -29,7 +29,8 @@ li { display:flex; align-items:center; gap:12px; padding:10px 0 } li + li { bord
 .x { border:0; background:none; color:var(--soft); font-size:22px; line-height:1; width:44px; height:44px; margin:-8px -12px -8px 0; cursor:pointer }
 label { display:block; font-weight:600; margin-bottom:8px }
 #code { width:100%; font-family:inherit; font-size:24px; font-weight:700; letter-spacing:4px; text-transform:uppercase; padding:12px 14px; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:12px }
-#code::placeholder { color:var(--soft); opacity:.55 }
+#text { display:block; width:100%; resize:vertical; font:inherit; padding:12px 14px; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:12px }
+#code::placeholder, #text::placeholder { color:var(--soft); opacity:.55 }
 .go { width:100%; margin-top:20px; padding:16px; border:0; border-radius:16px; font-family:inherit; font-size:17px; font-weight:600; background:var(--accent); color:var(--on); cursor:pointer }
 .go:disabled { background:var(--card); color:var(--soft); cursor:default } .plain { background:var(--card); color:var(--text); border:1px solid var(--line) }
 :focus-visible { outline:3px solid var(--accent); outline-offset:2px }
@@ -41,7 +42,7 @@ footer { margin-top:28px; font-size:14px; text-align:center } a { color:var(--ac
 </head>
 <body>
 <main>
-  <h1>Send files</h1>
+  <h1>Send files or text</h1>
   <p class="soft">They go directly to the other device. Nothing is uploaded or stored online.</p>
 
   <section id="form">
@@ -51,6 +52,10 @@ footer { margin-top:28px; font-size:14px; text-align:center } a { color:var(--ac
       <b>Choose files</b><span class="soft">Any size. Multiple files are fine.</span>
     </button>
     <ul id="list" class="card" hidden></ul>
+    <div class="card">
+      <label for="text">Or send text</label>
+      <textarea id="text" rows="3" placeholder="Type or paste here"></textarea>
+    </div>
     <div class="card">
       <label for="code">Code from the other device</label>
       <input id="code" placeholder="ABCD-1234" maxlength="12" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-describedby="hint">

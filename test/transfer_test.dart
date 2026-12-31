@@ -107,6 +107,36 @@ void main() {
     }
   });
 
+  test('text arrives as text, next to a file, and is not saved', () async {
+    final (a, b) = MemoryLink.pair();
+    const text = 'Hello 👋\nhttps://example.com/?q=é';
+    IncomingOffer? offer;
+    final sending = send(a, [await file('x.bin', 10), QueuedFile.text(text)]);
+    final saved = await receive(
+      b,
+      decide: (o) async {
+        offer = o;
+        return true;
+      },
+    );
+    await sending;
+    expect(offer!.files.map((f) => f.isText), [false, true]);
+    expect(saved.map((f) => f.text), [null, text]);
+    expect(saved.last.savedPath, isNull);
+    expect(HistoryEntry.encodeList(saved), isNot(contains('Hello')));
+    expect(inbox.listSync(), hasLength(1));
+  });
+
+  test('very long text arrives as a complete file', () async {
+    final (a, b) = MemoryLink.pair();
+    final text = 'é' * maxTextBytes; // two bytes each
+    final sending = send(a, [QueuedFile.text(text)]);
+    final saved = await receive(b);
+    await sending;
+    expect(saved.single.text, isNull);
+    expect(await File(saved.single.savedPath!).readAsString(), text);
+  });
+
   test('declining writes nothing and tells the sender', () async {
     final (a, b) = MemoryLink.pair();
     final sending = expectLater(

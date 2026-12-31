@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
@@ -181,6 +182,7 @@ Future<File> _uniqueFile(Directory dir, String name) async {
 /// Control messages are JSON text; file contents are binary chunks.
 ///   sender   -> {"t":"offer","from":name,"files":[{name,size}...]}
 ///   receiver -> {"t":"accept"} | {"t":"decline"}
+///              ("text":true marks text to show instead of a file to save)
 ///   per file:  {"t":"file-start","name":...,"size":...}
 ///              (binary chunks)
 ///              {"t":"file-end"}
@@ -246,19 +248,28 @@ class TransferEngine {
         );
         report(i, file.name, force: true);
 
-        final raf = await File(file.path).open();
+        final text = file.textBytes;
+        final raf = text == null ? await File(file.path).open() : null;
+        var at = 0;
         try {
           while (true) {
             if (isCancelled()) throw TransferCancelled();
             if (inbox.peerCancelled) throw TransferCancelled(byPeer: true);
-            final chunk = await raf.read(PhyleConfig.chunkSize);
+            final Uint8List chunk;
+            if (raf != null) {
+              chunk = await raf.read(PhyleConfig.chunkSize);
+            } else {
+              final end = min(at + PhyleConfig.chunkSize, text!.length);
+              chunk = Uint8List.sublistView(text, at, end);
+              at = end;
+            }
             if (chunk.isEmpty) break;
             await session.sendBinary(chunk);
             sentBytes += chunk.length;
             report(i, file.name);
           }
         } finally {
-          await raf.close();
+          await raf?.close();
         }
 
         await session.sendText(jsonEncode({'t': 'file-end'}));
@@ -367,8 +378,13 @@ class TransferEngine {
         currentIndex = i;
         currentName = safeFileName(start['name'] as String? ?? 'file');
         final expectedSize = (start['size'] as num?)?.toInt() ?? 0;
-        partialFile = await _uniqueFile(dir, currentName);
-        output = await partialFile.open(mode: FileMode.write);
+        final textBytes = offer.files[i].isText ? BytesBuilder() : null;
+        if (textBytes == null) {
+          partialFile = await _uniqueFile(dir, currentName);
+          output = await partialFile.open(mode: FileMode.write);
+        } else {
+          currentName = 'Text';
+        }
         var fileBytes = 0;
         report(force: true);
 
@@ -378,8 +394,14 @@ class TransferEngine {
             isCancelled: isCancelled,
           );
           if (item is Uint8List) {
-            await output.writeFrom(item);
             fileBytes += item.length;
+            if (textBytes == null) {
+              await output!.writeFrom(item);
+            } else if (fileBytes > maxTextBytes) {
+              throw StateError('The text is longer than announced.');
+            } else {
+              textBytes.add(item);
+            }
             receivedBytes += item.length;
             report();
           } else if (item is Map && item['t'] == 'file-end') {
@@ -390,25 +412,26 @@ class TransferEngine {
             );
           }
         }
-        await output.close();
+        await output?.close();
         output = null;
 
         if (fileBytes != expectedSize) {
           // Truncated/corrupt: do not keep a silently broken file.
           try {
-            await partialFile.delete();
+            await partialFile?.delete();
           } catch (_) {}
           throw StateError(
             '$currentName arrived incomplete ($fileBytes of $expectedSize bytes).',
           );
         }
 
-        final path =
-            await AndroidBridge.publishDownload(
-              partialFile.path,
-              currentName,
-            ) ??
-            partialFile.path;
+        final path = partialFile == null
+            ? null
+            : await AndroidBridge.publishDownload(
+                    partialFile.path,
+                    currentName,
+                  ) ??
+                  partialFile.path;
         saved.add(
           HistoryEntry(
             fileName: currentName,
@@ -417,6 +440,9 @@ class TransferEngine {
             direction: TransferDirection.received,
             at: DateTime.now(),
             savedPath: path,
+            text: textBytes == null
+                ? null
+                : utf8.decode(textBytes.takeBytes(), allowMalformed: true),
           ),
         );
         partialFile = null;

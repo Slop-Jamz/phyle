@@ -13,6 +13,7 @@ const BROKERS = [
 const ICE_SERVERS = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 ];
+const MAX_TEXT = 1024 * 1024; // longer text arrives as a file
 const MAX_CHUNK = 256 * 1024;
 const HIGH_WATER = 8 * 1024 * 1024;
 const LOW_WATER = 2 * 1024 * 1024;
@@ -433,7 +434,10 @@ function deviceName() {
 async function sendAll(peer, files, onProgress) {
   peer.tell({
     t: 'offer', from: deviceName(),
-    files: files.map((f) => ({ name: f.name, size: f.size })),
+    files: files.map((f) => ({
+      name: f.name, size: f.size,
+      ...(f.isText && f.size <= MAX_TEXT ? { text: true } : {}),
+    })),
   });
   const answer = await peer.reply(10 * 60 * 1000);
   if (answer.t === 'decline') throw new Problem('The other device declined the files.');
@@ -491,7 +495,21 @@ function formatBytes(n) {
   return `${n.toFixed(n >= 100 ? 0 : 1)} ${['KB', 'MB', 'GB', 'TB'][unit]}`;
 }
 
-const countFiles = (n) => `${n} file${n === 1 ? '' : 's'}`;
+/** "2 files", "text" or "1 file and text". */
+function describe(items) {
+  const texts = items.filter((f) => f.isText).length;
+  const count = items.length - texts;
+  return [count ? `${count} file${count === 1 ? '' : 's'}` : '', texts ? 'text' : '']
+    .filter(Boolean).join(' and ');
+}
+
+/** The chosen files, plus what is in the text box. */
+function outgoing() {
+  if (!$('text').value.trim()) return [...files];
+  const text = new File([$('text').value], 'Text.txt', { type: 'text/plain' });
+  text.isText = true;
+  return [...files, text];
+}
 
 function render() {
   $('list').hidden = !files.length;
@@ -508,8 +526,9 @@ function render() {
     row.append(name, size, remove);
     return row;
   }));
-  $('send').disabled = !files.length || !normalizeCode($('code').value);
-  $('send').textContent = files.length ? `Send ${countFiles(files.length)}` : 'Send';
+  const items = outgoing();
+  $('send').disabled = !items.length || !normalizeCode($('code').value);
+  $('send').textContent = `Send ${describe(items)}`.trim();
 }
 
 function addFiles(list) {
@@ -535,8 +554,8 @@ function show(title, detail = '', { fraction = null, state = 'busy' } = {}) {
 
 async function start() {
   const code = normalizeCode($('code').value);
-  if (active || !code || !files.length) return;
-  const sending = [...files];
+  const sending = outgoing();
+  if (active || !code || !sending.length) return;
   const total = sending.reduce((n, f) => n + f.size, 0);
   let screen = null;
   // Phones pause pages when the screen turns off.
@@ -552,7 +571,7 @@ async function start() {
     stayAwake();
     document.addEventListener('visibilitychange', stayAwake);
     await peer.connect();
-    show('Waiting for them to accept…', `${countFiles(sending.length)}, ${formatBytes(total)}`);
+    show('Waiting for them to accept…', `${describe(sending)}, ${formatBytes(total)}`);
     let shown = 0, marks = [];
     await sendAll(peer, sending, (index, done) => {
       const now = performance.now();
@@ -562,13 +581,14 @@ async function start() {
       marks = marks.filter(([at]) => now - at < 3000);
       const [at, bytes] = marks[0];
       const speed = now > at ? (done - bytes) / (now - at) * 1000 : 0;
-      show(`Sending ${sending[index].name}`,
+      show(`Sending ${sending[index].isText ? 'text' : sending[index].name}`,
         `${formatBytes(done)} of ${formatBytes(total)}${speed > 0 ? ` · ${formatBytes(speed)}/s` : ''}`,
         { fraction: total ? done / total : 1 });
     });
-    show(`Sent ${countFiles(sending.length)}`,
-      'They arrived safely. To send more, use the new code on the other device.', { state: 'done' });
+    show(`Sent ${describe(sending)}`,
+      'Everything arrived safely. To send more, use the new code on the other device.', { state: 'done' });
     files = [];
+    $('text').value = '';
     $('code').value = '';
     history.replaceState(null, '', location.pathname);
   } catch (e) {
@@ -604,6 +624,7 @@ $('picker').onchange = () => {
   addFiles($('picker').files);
   $('picker').value = '';
 };
+$('text').oninput = render;
 $('code').oninput = () => {
   $('hint').textContent = "It's on the Receive screen in Phyle.";
   render();

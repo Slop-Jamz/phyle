@@ -2,6 +2,7 @@
 // Uses the app's own pairing, connection and transfer code, without the UI.
 //
 // PEER_MODE=send|receive  PEER_CODE=ABCD-1234  PEER_PATH=<file or folder>
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -52,6 +53,9 @@ Future<void> main() async {
         isCancelled: () => false,
         saveTo: Directory(path),
       );
+      for (final item in saved.where((f) => f.text != null)) {
+        log('text ${jsonEncode(item.text)}');
+      }
       log('received ${saved.map((f) => f.savedPath).join(', ')}');
       await session.close();
     }

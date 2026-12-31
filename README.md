@@ -13,6 +13,12 @@ Two ways to connect, labeled in the app exactly like this:
   like `ABCD-1234`; the sender types it. Free public message
   servers introduce the peers (encrypted), then step aside. No setup.
 
+## Send text
+
+Paste or type into the text box on the Send screen, with or without
+files. The other device shows it with a **Copy** button and does not save
+it. Versions before 0.4 receive it as `Text.txt`.
+
 ## Send without the app
 
 People without Phyle can send to someone who has it, from any current

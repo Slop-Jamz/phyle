@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
@@ -20,6 +21,7 @@ class SendScreen extends StatefulWidget {
 class _SendScreenState extends State<SendScreen> {
   final List<QueuedFile> _files = [];
   final TextEditingController _codeController = TextEditingController();
+  final TextEditingController _textController = TextEditingController();
   NearbyDevice? _selected;
   bool _dragging = false;
 
@@ -31,7 +33,33 @@ class _SendScreenState extends State<SendScreen> {
   @override
   void dispose() {
     _codeController.dispose();
+    _textController.dispose();
     super.dispose();
+  }
+
+  bool get _nothingToSend =>
+      _files.isEmpty && _textController.text.trim().isEmpty;
+
+  List<QueuedFile> _outgoing() => [
+    ..._files,
+    if (_textController.text.trim().isNotEmpty)
+      QueuedFile.text(_textController.text),
+  ];
+
+  /// Puts the clipboard's text where the cursor is.
+  Future<void> _paste() async {
+    final pasted = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (!mounted || pasted == null || pasted.isEmpty) return;
+    final value = _textController.value;
+    final at = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    setState(() {
+      _textController.value = TextEditingValue(
+        text: value.text.replaceRange(at.start, at.end, pasted),
+        selection: TextSelection.collapsed(offset: at.start + pasted.length),
+      );
+    });
   }
 
   Future<void> _addPaths(Iterable<String> paths) async {
@@ -73,7 +101,7 @@ class _SendScreenState extends State<SendScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Files go directly to the other device. '
+            'Files and text go directly to the other device. '
             'Nothing is uploaded anywhere.',
             style: TextStyle(color: scheme.onSurfaceVariant),
           ),
@@ -136,6 +164,43 @@ class _SendScreenState extends State<SendScreen> {
             ),
           ],
 
+          // ---- Text ----
+          const SizedBox(height: 12),
+          GroupCard(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _textController,
+                      minLines: 2,
+                      maxLines: 8,
+                      keyboardType: TextInputType.multiline,
+                      decoration: const InputDecoration(
+                        hintText: 'Or type or paste text to send',
+                        border: InputBorder.none,
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.content_paste_outlined, size: 20),
+                    onPressed: _paste,
+                    tooltip: 'Paste',
+                  ),
+                  if (_textController.text.isNotEmpty)
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 20),
+                      onPressed: () => setState(_textController.clear),
+                      tooltip: 'Clear text',
+                    ),
+                ],
+              ),
+            ),
+          ),
+
           // ---- Path 1: Nearby ----
           const SectionLabel(
             icon: Icons.wifi,
@@ -177,9 +242,9 @@ class _SendScreenState extends State<SendScreen> {
           ),
           const SizedBox(height: 14),
           FilledButton(
-            onPressed: (_busy || _files.isEmpty || _selected == null)
+            onPressed: (_busy || _nothingToSend || _selected == null)
                 ? null
-                : () => controller.sendToNearby(_selected!, List.of(_files)),
+                : () => controller.sendToNearby(_selected!, _outgoing()),
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 16),
               shape: RoundedRectangleBorder(
@@ -240,9 +305,9 @@ class _SendScreenState extends State<SendScreen> {
                     ),
                   ),
                   FilledButton.tonal(
-                    onPressed: (_busy || _files.isEmpty || code == null)
+                    onPressed: (_busy || _nothingToSend || code == null)
                         ? null
-                        : () => controller.sendWithCode(code, List.of(_files)),
+                        : () => controller.sendWithCode(code, _outgoing()),
                     child: const Text('Send'),
                   ),
                 ],
