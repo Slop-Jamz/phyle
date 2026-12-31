@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['lib/**', 'macos/**', 'pubspec.*', 'tool/e2e_mac.sh', 'tool/e2e_peer.dart', '.github/workflows/mac-build.yml']
+    paths: ['lib/**', 'assets/**', 'macos/**', 'pubspec.*', 'tool/e2e_mac.sh', 'tool/e2e_peer.dart', '.github/workflows/mac-build.yml']
 
 permissions:
   contents: read

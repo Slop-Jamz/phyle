@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['lib/**', 'test/**', 'windows/**', 'tool/mdns_check.*', 'pubspec.*', '.github/workflows/windows-build.yml']
+    paths: ['lib/**', 'assets/**', 'test/**', 'windows/**', 'tool/mdns_check.*', 'pubspec.*', '.github/workflows/windows-build.yml']
 
 permissions:
   contents: read

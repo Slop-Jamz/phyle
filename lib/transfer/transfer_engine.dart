@@ -10,6 +10,9 @@ import 'package:path_provider/path_provider.dart';
 import '../android_bridge.dart';
 import '../config.dart';
 import '../models.dart';
+import '../save_folder.dart';
+import '../state/settings.dart';
+import 'pacer.dart';
 import 'transfer_link.dart';
 
 /// What a peer is asking to send us. The UI shows this and the user
@@ -182,6 +185,7 @@ Future<File> _uniqueFile(Directory dir, String name) async {
 /// Control messages are JSON text; file contents are binary chunks.
 ///   sender   -> {"t":"offer","from":name,"files":[{name,size}...]}
 ///   receiver -> {"t":"accept"} | {"t":"decline"}
+///              (accept may carry "limit": the most bytes per second to send)
 ///              ("text":true marks text to show instead of a file to save)
 ///   per file:  {"t":"file-start","name":...,"size":...}
 ///              (binary chunks)
@@ -199,6 +203,7 @@ class TransferEngine {
     required String peerName,
     required void Function(TransferProgress progress) onProgress,
     required bool Function() isCancelled,
+    int? Function()? limit, // bytes per second; read again as it goes
   }) async {
     final inbox = _Inbox(session);
     try {
@@ -220,6 +225,22 @@ class TransferEngine {
       }
 
       final chunkSize = min(PhyleConfig.chunkSize, session.maxMessageSize);
+      final theirs = switch (reply['limit']) {
+        final num n when n > 0 => n.toInt(),
+        _ => null,
+      };
+      int? limitNow() {
+        final ours = limit?.call();
+        if (ours == null || theirs == null) return ours ?? theirs;
+        return min(ours, theirs);
+      }
+
+      void checkCancelled() {
+        if (isCancelled()) throw TransferCancelled();
+        if (inbox.peerCancelled) throw TransferCancelled(byPeer: true);
+      }
+
+      final pacer = Pacer();
       final totalBytes = files.fold<int>(0, (sum, f) => sum + f.size);
       var sentBytes = 0;
       final speed = _Speedometer();
@@ -254,17 +275,19 @@ class TransferEngine {
         var at = 0;
         try {
           while (true) {
-            if (isCancelled()) throw TransferCancelled();
-            if (inbox.peerCancelled) throw TransferCancelled(byPeer: true);
+            checkCancelled();
+            final rate = limitNow();
+            final size = Pacer.chunkSize(chunkSize, rate);
             final Uint8List chunk;
             if (raf != null) {
-              chunk = await raf.read(chunkSize);
+              chunk = await raf.read(size);
             } else {
-              final end = min(at + chunkSize, text!.length);
+              final end = min(at + size, text!.length);
               chunk = Uint8List.sublistView(text, at, end);
               at = end;
             }
             if (chunk.isEmpty) break;
+            await pacer.wait(chunk.length, rate, checkCancelled);
             await session.sendBinary(chunk);
             sentBytes += chunk.length;
             report(i, file.name);
@@ -318,6 +341,11 @@ class TransferEngine {
     required void Function(TransferProgress progress) onProgress,
     required bool Function() isCancelled,
     Directory? saveTo,
+    // The user's folder, asked for once they accepted.
+    SaveLocation? Function()? location,
+    // That folder could not be used, so files went to the usual place.
+    void Function()? onFallback,
+    int? limit, // bytes per second
   }) async {
     final inbox = _Inbox(session);
     final saved = <HistoryEntry>[];
@@ -345,9 +373,16 @@ class TransferEngine {
         await session.sendText(jsonEncode({'t': 'decline'}));
         return saved;
       }
-      await session.sendText(jsonEncode({'t': 'accept'}));
+      final chosen = location?.call();
+      final androidFolder = Platform.isAndroid ? chosen?.token : null;
+      var dir = saveTo;
+      if (dir == null && chosen != null && !Platform.isAndroid) {
+        dir = await openSaveLocation(chosen);
+        if (dir == null) onFallback?.call();
+      }
+      dir ??= await receiveDirectory();
+      await session.sendText(jsonEncode({'t': 'accept', 'limit': ?limit}));
 
-      final dir = saveTo ?? await receiveDirectory();
       var receivedBytes = 0;
       final speed = _Speedometer();
       var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
@@ -426,13 +461,20 @@ class TransferEngine {
           );
         }
 
-        final path = partialFile == null
-            ? null
-            : await AndroidBridge.publishDownload(
-                    partialFile.path,
-                    currentName,
-                  ) ??
-                  partialFile.path;
+        String? path;
+        if (partialFile != null) {
+          final from = partialFile.path;
+          if (androidFolder != null) {
+            path = await AndroidBridge.publishDownload(
+              from,
+              currentName,
+              folder: androidFolder,
+            );
+            if (path == null) onFallback?.call();
+          }
+          path ??=
+              await AndroidBridge.publishDownload(from, currentName) ?? from;
+        }
         saved.add(
           HistoryEntry(
             fileName: currentName,

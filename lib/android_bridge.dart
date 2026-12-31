@@ -11,9 +11,21 @@ class AndroidBridge {
   static Future<String?> deviceName() => _call('deviceName');
 
   /// Moves a finished file into the public Downloads/Phyle folder, where the
-  /// user can find it. Returns the new path, or null if it stayed put.
-  static Future<String?> publishDownload(String path, String name) =>
-      _call('publishDownload', {'path': path, 'name': name});
+  /// user can find it, or into [folder] from [chooseFolder]. Returns the new
+  /// path, or null if it stayed put.
+  static Future<String?> publishDownload(
+    String path,
+    String name, {
+    String? folder,
+  }) =>
+      _call('publishDownload', {'path': path, 'name': name, 'folder': ?folder});
+
+  /// Lets the user pick a folder: its `uri` and `label`, or null.
+  static Future<Map<String, String>?> chooseFolder() async =>
+      (await _call<Map<Object?, Object?>>('chooseFolder'))?.cast();
+
+  static Future<void> playSound(String asset) =>
+      _call<void>('playSound', asset);
 
   /// Android pauses apps when the screen turns off, which would break a
   /// running transfer.

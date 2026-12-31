@@ -500,6 +500,10 @@ async function sendAll(peer, files, onProgress) {
   if (answer.t === 'decline') throw new Problem('The other device declined the files.');
   if (answer.t !== 'accept') throw new Error(`unexpected ${answer.t}`);
   let done = 0;
+  // The other device may ask for a slower transfer, in bytes per second.
+  const limit = answer.limit > 0 ? answer.limit : 0;
+  const chunk = limit ? Math.min(peer.chunk, Math.max(16384, Math.floor(limit / 10))) : peer.chunk;
+  let due = 0;
   for (const [index, file] of files.entries()) {
     peer.tell({ t: 'file-start', name: file.name, size: file.size });
     // Read ahead in larger blocks: much faster than one read per message.
@@ -518,9 +522,15 @@ async function sendAll(peer, files, onProgress) {
         throw new Problem(`Could not read ${file.name}. Was it moved or changed?`);
       }
       next = at + block < file.size ? read(at + block) : null;
-      for (let i = 0; i < bytes.byteLength; i += peer.chunk) {
+      for (let i = 0; i < bytes.byteLength; i += chunk) {
         if (peer.cancelled || peer.inbox.length) await peer.until(() => true, 0);
-        const part = new Uint8Array(bytes, i, Math.min(peer.chunk, bytes.byteLength - i));
+        const part = new Uint8Array(bytes, i, Math.min(chunk, bytes.byteLength - i));
+        if (limit) {
+          const now = performance.now();
+          due = Math.max(due, now - 1200); // background tabs wake once a second
+          if (due > now) await sleep(due - now);
+          due += part.length * 1000 / limit;
+        }
         await peer.sendData(part);
         done += part.length;
         onProgress(index, Math.max(0, done - peer.channel.bufferedAmount));

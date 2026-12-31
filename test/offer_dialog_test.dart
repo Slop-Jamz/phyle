@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phyle/models.dart';
 import 'package:phyle/state/phyle_controller.dart';
+import 'package:phyle/state/settings.dart';
 import 'package:phyle/transfer/transfer_engine.dart';
 import 'package:phyle/ui/app.dart';
 
@@ -21,6 +22,12 @@ class _FakeController extends PhyleController {
   @override
   Future<void> sendWithCode(String code, List<QueuedFile> files) async =>
       sent = files;
+
+  @override
+  Future<void> updateSettings(Settings changed) async {
+    settings = changed;
+    notifyListeners();
+  }
 
   @override
   Future<void> init() async {}
@@ -182,6 +189,61 @@ void main() {
     await t.tap(find.text('Stop'));
     await t.pump();
     expect(find.text('Show QR code'), findsOneWidget);
+  });
+
+  for (final size in const [Size(1100, 800), Size(390, 844)]) {
+    testWidgets('settings work at ${size.width} wide', (t) async {
+      t.view.physicalSize = size;
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final controller = _FakeController();
+      await t.pumpWidget(PhyleApp(controller: controller));
+      await t.tap(find.text('Settings').last);
+      await t.pump(const Duration(seconds: 1));
+      expect(find.text('Downloads/Phyle'), findsOneWidget);
+      await t.tap(find.byType(Switch).at(0));
+      await t.pump();
+      expect(controller.settings.sounds, isFalse);
+      await t.tap(find.byType(Switch).at(1));
+      await t.pump();
+      final box = find.byType(TextField).hitTestable().first;
+      await t.enterText(box, '8');
+      await t.pump();
+      expect(controller.settings.sendLimit.bytesPerSecond, 1000000);
+      await t.enterText(box, '');
+      await t.pump();
+      expect(controller.settings.sendLimit.mbps, 8);
+      await controller.updateSettings(
+        controller.settings.copyWith(
+          saveLocation: () => const SaveLocation(label: r'D:\Stuff', path: 'x'),
+        ),
+      );
+      await t.pump();
+      expect(find.text(r'D:\Stuff'), findsOneWidget);
+      controller.setOffer(offer);
+      await t.pump(const Duration(seconds: 1));
+      expect(find.textContaining(r'Saves to D:\Stuff.'), findsOneWidget);
+      controller.setOffer(null);
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(const Duration(seconds: 1));
+      await t.tap(find.byTooltip('Use Downloads/Phyle'));
+      await t.pump();
+      expect(controller.settings.saveLocation, isNull);
+    });
+  }
+
+  test('settings survive a restart, and damage', () {
+    const settings = Settings(
+      saveLocation: SaveLocation(label: 'a', path: '/a', token: 't'),
+      sounds: false,
+      receiveLimit: SpeedLimit(mbps: 7, on: true),
+    );
+    final read = Settings.decode(settings.encode());
+    expect(read.encode(), settings.encode());
+    expect(read.receiveLimit.bytesPerSecond, 875000);
+    expect(read.sendLimit.bytesPerSecond, isNull);
+    expect(Settings.decode('{"sounds":3}').sounds, isTrue);
+    expect(Settings.decode(null).saveLocation, isNull);
   });
 
   test('browser transfers are capped at 500 MB', () {

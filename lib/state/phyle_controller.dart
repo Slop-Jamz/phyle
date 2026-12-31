@@ -9,12 +9,15 @@ import '../config.dart';
 import '../discovery/bonsoir_discovery.dart';
 import '../discovery/discovery.dart';
 import '../models.dart';
+import '../save_folder.dart';
 import '../signaling/auto_signaling.dart';
 import '../signaling/lan_signaling.dart';
 import '../signaling/relay_signaling.dart';
 import '../signaling/signaling_channel.dart';
+import '../sounds.dart';
 import '../transfer/peer_session.dart';
 import '../transfer/transfer_engine.dart';
+import 'settings.dart';
 
 enum SessionPhase {
   idle,
@@ -47,6 +50,13 @@ class PhyleController extends ChangeNotifier {
   String deviceName = _defaultDeviceName();
   List<NearbyDevice> nearbyDevices = [];
   List<HistoryEntry> history = [];
+  Settings settings = const Settings();
+
+  /// Where the offered files go, when that is not the usual folder.
+  SaveLocation? offerLocation;
+
+  SaveLocation? get saveLocation => offerLocation ?? settings.saveLocation;
+  String get saveLabel => saveLocation?.label ?? defaultSaveLabel;
 
   // Receive side
   String? roomCode;
@@ -93,6 +103,7 @@ class PhyleController extends ChangeNotifier {
         await AndroidBridge.deviceName() ??
         deviceName;
     history = HistoryEntry.decodeList(prefs.getString('history'));
+    settings = Settings.decode(prefs.getString('settings'));
     notifyListeners();
     // Browsing is cheap and makes Nearby feel instant on the Send tab.
     try {
@@ -109,6 +120,26 @@ class PhyleController extends ChangeNotifier {
     await prefs.setString('deviceName', deviceName);
     notifyListeners();
     if (isReceiving) await startReceiving(); // re-advertise under new name
+  }
+
+  Future<void> updateSettings(Settings changed) async {
+    settings = changed;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('settings', changed.encode());
+  }
+
+  /// Another folder for the files being offered, just this once.
+  Future<void> chooseOfferLocation() async {
+    final offer = pendingOffer;
+    final chosen = await chooseSaveLocation();
+    if (chosen == null || !identical(offer, pendingOffer)) return;
+    offerLocation = chosen;
+    notifyListeners();
+  }
+
+  void _play(Sound sound) {
+    if (settings.sounds) unawaited(playSound(sound));
   }
 
   Future<void> _saveHistory() async {
@@ -210,6 +241,9 @@ class PhyleController extends ChangeNotifier {
     notifyListeners();
     unawaited(AndroidBridge.keepScreenOn(true));
 
+    offerLocation = null;
+    var fellBack = false;
+    String? wanted;
     try {
       final session = await PeerSession.connectAsReceiver(signaling);
       _activeSession = session;
@@ -220,6 +254,7 @@ class PhyleController extends ChangeNotifier {
         session: session,
         decide: (offer) {
           pendingOffer = offer;
+          _play(Sound.request);
           _offerDecision = Completer<bool>();
           notifyListeners();
           return _offerDecision!.future;
@@ -229,6 +264,12 @@ class PhyleController extends ChangeNotifier {
           notifyListeners();
         },
         isCancelled: () => _cancelRequested,
+        location: () {
+          wanted = saveLocation?.label;
+          return saveLocation;
+        },
+        onFallback: () => fellBack = true,
+        limit: settings.receiveLimit.bytesPerSecond,
       );
       pendingOffer = null;
       _addHistory(saved);
@@ -237,11 +278,14 @@ class PhyleController extends ChangeNotifier {
       phase = SessionPhase.done;
       statusMessage = saved.isEmpty
           ? 'Transfer declined.'
-          : 'Received ${describeItems(saved.length - texts.length, texts.length)}.';
+          : 'Received ${describeItems(saved.length - texts.length, texts.length)}.'
+                '${fellBack && saved.length > texts.length ? ' Saved in $defaultSaveLabel, because $wanted could not be used.' : ''}';
+      if (saved.isNotEmpty) _play(Sound.done);
     } catch (e) {
       phase = SessionPhase.error;
       errorMessage = _friendlyError(e);
     } finally {
+      offerLocation = null;
       pendingOffer = null;
       await _activeSession?.close();
       _activeSession = null;
@@ -368,6 +412,7 @@ class PhyleController extends ChangeNotifier {
           notifyListeners();
         },
         isCancelled: () => _cancelRequested,
+        limit: () => settings.sendLimit.bytesPerSecond,
       );
       _addHistory(
         files
@@ -386,6 +431,7 @@ class PhyleController extends ChangeNotifier {
       final texts = files.where((f) => f.isText).length;
       statusMessage =
           'Sent ${describeItems(files.length - texts, texts)} to $peerName.';
+      _play(Sound.done);
     } catch (e) {
       phase = SessionPhase.error;
       errorMessage = _friendlyError(e);

@@ -1,0 +1,236 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../config.dart';
+import '../save_folder.dart';
+import '../state/phyle_controller.dart';
+import '../state/settings.dart';
+import 'widgets.dart';
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key, required this.controller});
+
+  final PhyleController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final settings = controller.settings;
+    final custom = settings.saveLocation != null;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      children: [
+        Text(
+          'Settings',
+          style: Theme.of(context).textTheme.displaySmall
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 24),
+        GroupCard(
+          child: _Row(
+            icon: Icons.folder_outlined,
+            title: 'Default save location',
+            subtitle: settings.saveLocation?.label ?? defaultSaveLabel,
+            onTap: _chooseFolder,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (custom)
+                  IconButton(
+                    tooltip: 'Use $defaultSaveLabel',
+                    icon: const Icon(Icons.restart_alt),
+                    onPressed: () => controller.updateSettings(
+                      controller.settings.copyWith(saveLocation: () => null),
+                    ),
+                  ),
+                FilledButton.tonal(
+                  onPressed: _chooseFolder,
+                  child: const Text('Change'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        GroupCard(
+          child: _Row(
+            icon: Icons.music_note_outlined,
+            title: 'Play sound effects',
+            subtitle: 'When someone wants to send, and when a transfer is done',
+            onTap: () => _setSounds(!settings.sounds),
+            trailing: Switch(value: settings.sounds, onChanged: _setSounds),
+          ),
+        ),
+        const SizedBox(height: 12),
+        GroupCard(
+          child: Column(
+            children: [
+              _LimitRow(
+                icon: Icons.arrow_upward,
+                title: 'Sending speed limit',
+                limit: settings.sendLimit,
+                onChanged: (limit) => controller.updateSettings(
+                  controller.settings.copyWith(sendLimit: limit),
+                ),
+              ),
+              Divider(
+                height: 1,
+                color: scheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+              _LimitRow(
+                icon: Icons.arrow_downward,
+                title: 'Receiving speed limit',
+                limit: settings.receiveLimit,
+                onChanged: (limit) => controller.updateSettings(
+                  controller.settings.copyWith(receiveLimit: limit),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+          child: Text(
+            '8 Mbps is 1 MB per second. The receiving limit starts with the '
+            'next transfer, and needs Phyle 0.6.0 or newer on the sender.',
+            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          'Phyle ${PhyleConfig.version}',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
+  void _setSounds(bool on) =>
+      controller.updateSettings(controller.settings.copyWith(sounds: on));
+
+  Future<void> _chooseFolder() async {
+    final chosen = await chooseSaveLocation();
+    if (chosen == null) return;
+    await controller.updateSettings(
+      controller.settings.copyWith(saveLocation: () => chosen),
+    );
+  }
+}
+
+class _Row extends StatelessWidget {
+  const _Row({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.onTap,
+    required this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onTap;
+  final Widget trailing;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
+    title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+    subtitle: subtitle == null
+        ? null
+        : Text(subtitle!, maxLines: 3, overflow: TextOverflow.ellipsis),
+    onTap: onTap,
+    trailing: trailing,
+  );
+}
+
+class _LimitRow extends StatefulWidget {
+  const _LimitRow({
+    required this.icon,
+    required this.title,
+    required this.limit,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String title;
+  final SpeedLimit limit;
+  final ValueChanged<SpeedLimit> onChanged;
+
+  @override
+  State<_LimitRow> createState() => _LimitRowState();
+}
+
+class _LimitRowState extends State<_LimitRow> {
+  late final _text = TextEditingController(text: '${widget.limit.mbps}');
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // An empty or zero box goes back to the number in use.
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _text.text = '${widget.limit.mbps}';
+    });
+  }
+
+  @override
+  void didUpdateWidget(_LimitRow old) {
+    super.didUpdateWidget(old);
+    // Saved settings arrive after the first frame.
+    if (!_focus.hasFocus) _text.text = '${widget.limit.mbps}';
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _set({int? mbps, bool? on}) => widget.onChanged(
+    SpeedLimit(mbps: mbps ?? widget.limit.mbps, on: on ?? widget.limit.on),
+  );
+
+  @override
+  Widget build(BuildContext context) => _Row(
+    icon: widget.icon,
+    title: widget.title,
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 112,
+          child: TextField(
+            controller: _text,
+            focusNode: _focus,
+            enabled: widget.limit.on,
+            textAlign: TextAlign.end,
+            keyboardType: TextInputType.number,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(5),
+            ],
+            decoration: const InputDecoration(
+              isDense: true,
+              suffixText: ' Mbps',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (text) {
+              final mbps = int.tryParse(text) ?? 0;
+              if (mbps > 0) _set(mbps: mbps);
+            },
+          ),
+        ),
+        const SizedBox(width: 12),
+        Switch(
+          value: widget.limit.on,
+          onChanged: (on) => _set(on: on),
+        ),
+      ],
+    ),
+  );
+}

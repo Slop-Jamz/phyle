@@ -6,6 +6,7 @@ import '../state/phyle_controller.dart';
 import 'history_screen.dart';
 import 'receive_screen.dart';
 import 'send_screen.dart';
+import 'settings_screen.dart';
 import 'widgets.dart';
 
 /// Apple-like shell: bottom tab bar on phones, sidebar on desktop.
@@ -133,12 +134,27 @@ class _PhyleAppState extends State<PhyleApp> {
                     ),
                   ),
                 const SizedBox(height: 12),
-                Text(
-                  files == 0
-                      ? 'You can read and copy it here. It is not saved.'
-                      : 'Total ${formatBytes(offer.totalBytes)}. '
-                            'Files save to your Downloads/Phyle folder.',
-                ),
+                if (files == 0)
+                  const Text('You can read and copy it here. It is not saved.')
+                else
+                  ListenableBuilder(
+                    listenable: _controller,
+                    builder: (context, _) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Total ${formatBytes(offer.totalBytes)}. '
+                          'Saves to ${_controller.saveLabel}.',
+                        ),
+                        const SizedBox(height: 4),
+                        TextButton.icon(
+                          onPressed: _controller.chooseOfferLocation,
+                          icon: const Icon(Icons.folder_outlined, size: 18),
+                          label: const Text('Save somewhere else'),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
@@ -195,6 +211,7 @@ class _PhyleAppState extends State<PhyleApp> {
             SendScreen(controller: _controller),
             ReceiveScreen(controller: _controller),
             HistoryScreen(controller: _controller),
+            SettingsScreen(controller: _controller),
           ];
           final wide = MediaQuery.sizeOf(context).width >= 760;
           return Scaffold(
@@ -232,6 +249,11 @@ class _PhyleAppState extends State<PhyleApp> {
                           selectedIcon: Icon(Icons.history),
                           label: Text('History'),
                         ),
+                        NavigationRailDestination(
+                          icon: Icon(Icons.settings_outlined),
+                          selectedIcon: Icon(Icons.settings),
+                          label: Text('Settings'),
+                        ),
                       ],
                     ),
                   Expanded(
@@ -268,6 +290,11 @@ class _PhyleAppState extends State<PhyleApp> {
                         icon: Icon(Icons.history_outlined),
                         selectedIcon: Icon(Icons.history),
                         label: 'History',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.settings_outlined),
+                        selectedIcon: Icon(Icons.settings),
+                        label: 'Settings',
                       ),
                     ],
                   ),

@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phyle/models.dart';
+import 'package:phyle/state/settings.dart';
 import 'package:phyle/transfer/transfer_engine.dart';
 import 'package:phyle/transfer/transfer_link.dart';
 
@@ -108,6 +110,82 @@ void main() {
       );
     }
   });
+
+  Future<double> secondsFor(int size, {int? ours, int? theirs}) async {
+    final (a, b) = MemoryLink.pair();
+    final files = [await file('timed.bin', size)];
+    final watch = Stopwatch()..start();
+    final sending = TransferEngine.sendFiles(
+      session: a,
+      files: files,
+      ownName: 'A',
+      peerName: 'B',
+      onProgress: (_) {},
+      isCancelled: () => false,
+      limit: () => ours,
+    );
+    final saved = await TransferEngine.receiveFiles(
+      session: b,
+      decide: (_) async => true,
+      onProgress: (_) {},
+      isCancelled: () => false,
+      saveTo: inbox,
+      limit: theirs,
+    );
+    await sending;
+    expect(
+      await File(saved.single.savedPath!).readAsBytes(),
+      await File(files.single.path).readAsBytes(),
+    );
+    return watch.elapsedMilliseconds / 1000;
+  }
+
+  test('speed limits hold, whichever side is slower', () async {
+    const size = 2000000;
+    expect(await secondsFor(size), lessThan(1));
+    expect(await secondsFor(size, ours: 1000000), inInclusiveRange(1.5, 2.8));
+    expect(await secondsFor(size, theirs: 1000000), inInclusiveRange(1.5, 2.8));
+    expect(
+      await secondsFor(size, ours: 1000000, theirs: 4000000),
+      inInclusiveRange(1.5, 2.8),
+    );
+  });
+
+  test(
+    'files go to the chosen folder, or the usual one if it is gone',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (_) async => temp.path,
+          );
+      final chosen = await Directory('${temp.path}/chosen').create();
+      final source = await file('a.bin', 100);
+      for (final gone in [false, true]) {
+        if (gone) await chosen.delete(recursive: true);
+        final (a, b) = MemoryLink.pair();
+        final sending = send(a, [source]);
+        var fellBack = false;
+        final saved = await TransferEngine.receiveFiles(
+          session: b,
+          decide: (_) async => true,
+          onProgress: (_) {},
+          isCancelled: () => false,
+          location: () => SaveLocation(label: 'chosen', path: chosen.path),
+          onFallback: () => fellBack = true,
+        );
+        await sending;
+        expect(fellBack, gone);
+        expect(
+          File(saved.single.savedPath!).parent.path,
+          gone ? '${temp.path}/Phyle' : chosen.path,
+        );
+        if (!gone) expect(chosen.listSync(), hasLength(1));
+        expect(chosen.existsSync(), !gone);
+      }
+    },
+  );
 
   test('text arrives as text, next to a file, and is not saved', () async {
     final (a, b) = MemoryLink.pair();

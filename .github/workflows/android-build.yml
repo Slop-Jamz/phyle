@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['docs/**', 'lib/**', 'test/**', 'android/**', 'tool/**', 'pubspec.*', '.github/workflows/android-build.yml']
+    paths: ['docs/**', 'lib/**', 'assets/**', 'test/**', 'android/**', 'tool/**', 'pubspec.*', '.github/workflows/android-build.yml']
 
 permissions:
   contents: read

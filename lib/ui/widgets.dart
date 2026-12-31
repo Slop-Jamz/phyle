@@ -87,7 +87,8 @@ class GroupCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
       ),
-      child: child,
+      // Rows draw their tap ripple on this.
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 }
