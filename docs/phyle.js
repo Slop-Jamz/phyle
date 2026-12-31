@@ -503,7 +503,7 @@ async function sendAll(peer, files, onProgress) {
   // The other device may ask for a slower transfer, in bytes per second.
   const limit = answer.limit > 0 ? answer.limit : 0;
   const chunk = limit ? Math.min(peer.chunk, Math.max(16384, Math.floor(limit / 10))) : peer.chunk;
-  let due = 0;
+  let due = performance.now();
   for (const [index, file] of files.entries()) {
     peer.tell({ t: 'file-start', name: file.name, size: file.size });
     // Read ahead in larger blocks: much faster than one read per message.

@@ -105,10 +105,9 @@ Future<void> run() async {
   }
 
   Future<void> top() async {
-    await ui.drag(
-      find.byType(Scrollable).hitTestable().first,
-      const Offset(0, 3000),
-    );
+    // Not a swipe: the list may still be moving when the next tap comes.
+    final list = find.byType(Scrollable).hitTestable().first;
+    ui.state<ScrollableState>(list).position.jumpTo(0);
     await pause();
   }
 
@@ -142,12 +141,14 @@ Future<void> run() async {
   check(
     'Appearance: Dark',
     look() == Brightness.dark && (await saved()).look == Look.dark,
+    '${look()}, using ${app.settings.look}, saved ${(await saved()).look}',
   );
   await ui.tap(find.text('Light'));
   await pause(800);
   check(
     'Appearance: Light',
     look() == Brightness.light && (await saved()).look == Look.light,
+    '${look()}, using ${app.settings.look}, saved ${(await saved()).look}',
   );
   await ui.tap(find.text('Auto'));
   await pause(800);
