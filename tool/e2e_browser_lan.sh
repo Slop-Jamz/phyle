@@ -1,6 +1,6 @@
 #!/bin/bash
 # A web browser on the same network as a desktop Phyle whose firewall blocks
-# incoming connections, as Windows does. Usage: <peer executable>
+# incoming connections, as Windows does. Usage: <peer executable> [chromium|firefox]
 set -e
 peer=$1; dir=$(mktemp -d); code="TEST-$((RANDOM % 9000 + 1000))"
 if ! ip netns list | grep -q phone; then
@@ -24,11 +24,11 @@ if ! ip netns list | grep -q phone; then
   sudo iptables -A INPUT -i home0 -j DROP
 fi
 head -c 20000000 /dev/urandom > "$dir/photo.jpg"; mkdir "$dir/in"
-PEER_MODE=receive PEER_CODE=$code PEER_PATH="$dir/in" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$peer" > "$dir/log" 2>&1 & pid=$!
+PEER_MODE=receive PEER_CODE=$code PEER_PATH="$dir/in" LIBGL_ALWAYS_SOFTWARE=1 timeout 200 xvfb-run -a "$peer" > "$dir/log" 2>&1 & pid=$!
 sleep 6
 chmod -R a+rX "$dir"
-sudo ip netns exec phone sudo -u "$USER" env HOME="$HOME" ~/pw/bin/python "$(dirname "$0")/e2e_browser_lan.py" "$code" "$dir/photo.jpg" && ok=1 || ok=0
-if [ $ok = 1 ]; then wait $pid || true; else kill $pid 2>/dev/null || true; fi
+timeout 150 sudo ip netns exec phone sudo -u "$USER" env HOME="$HOME" ~/pw/bin/python "$(dirname "$0")/e2e_browser_lan.py" "$code" "$dir/photo.jpg" "${2:-chromium}" && ok=1 || ok=0
+sleep 3 # the peer finishes writing its log
 sudo iptables -L INPUT -v -n | grep home0
 grep '^peer:' "$dir/log" | cut -c1-300 || true
 if [ $ok = 1 ] && cmp "$dir/photo.jpg" "$dir/in/photo.jpg"; then
