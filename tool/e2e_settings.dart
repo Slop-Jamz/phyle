@@ -136,7 +136,15 @@ Future<void> run() async {
 
   await WidgetsBinding.instance.endOfFrame;
   await pause(3000);
+  final opening = Stopwatch()..start();
+  await until('Settings page', () {
+    return find.text('Settings').evaluate().isNotEmpty;
+  });
   await ui.tap(find.text('Settings').last);
+  await until('Settings page', () {
+    return find.text('Appearance').hitTestable().evaluate().isNotEmpty;
+  });
+  log('settings: the page opened in ${opening.elapsedMilliseconds} ms');
   await pause(800);
 
   // ---------------------------------------------------------------- Look
