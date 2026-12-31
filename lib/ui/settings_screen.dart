@@ -207,7 +207,7 @@ class SettingsScreen extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
           child: Text(
             '8 Mbps is 1 MB per second. The receiving limit starts with the '
-            'next transfer, and needs Phyle 0.6.0 or newer on the sender.',
+            'next transfer, and needs Phyle 2.0 or newer on the sender.',
             style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
           ),
         ),

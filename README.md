@@ -7,16 +7,16 @@ over an encrypted WebRTC data channel.
 
 Two ways to connect, labeled in the app exactly like this:
 
-- **Nearby — same Wi-Fi, no code needed.** Devices find each other
-  automatically over mDNS/Bonjour. Tap a device, send.
-- **Send with a code — different network.** The receiver shows a code
+- **Nearby: same Wi-Fi, no code needed.** Devices find each other
+  automatically over mDNS/Bonjour. Pick a device, send.
+- **Code: different network.** The receiver shows a code
   like `ABCD-1234`; the sender types it. Free public message
   servers introduce the peers (encrypted), then step aside. No setup.
 
 ## Send text
 
-Paste or type into the text box on the Send screen, with or without
-files. The other device shows it with a **Copy** button and does not save
+Choose **Text** on the Send screen and paste or type. Phyle sends what the
+open tab shows: files or text. The other device shows it with a **Copy** button and does not save
 it. Versions before 0.4 receive it as `Text.txt`.
 
 ## Send without the app
@@ -28,8 +28,16 @@ type the code. Files still go straight to the receiver. The page is in
 [`docs/`](docs/) and served by GitHub Pages.
 
 It works the other way round too: choose files or text on the Send screen,
-press **Show QR code**, and scan it with a phone. Browsers can take up to
+choose **Browser**, press **Show QR code**, and scan it with a phone. Browsers can take up to
 500 MB at a time; between two Phyle apps there is no limit.
+
+## Settings
+
+Light, dark or automatic look, where received files go, sounds, and speed
+limits for sending and receiving. **Always accept from this device** in the
+question about an incoming file lets that device send without asking; both
+devices need Phyle 2.0. Windows can also start Phyle at login and add it to
+File Explorer's right-click menu, and Android has home screen widgets.
 
 ## Download (Windows, 64-bit)
 
