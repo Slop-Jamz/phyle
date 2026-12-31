@@ -277,7 +277,7 @@ class _SendScreenState extends State<SendScreen> {
                       maxLines: 8,
                       keyboardType: TextInputType.multiline,
                       decoration: const InputDecoration(
-                        hintText: 'Or type or paste text to send',
+                        hintText: 'Type or paste text to send',
                         border: InputBorder.none,
                       ),
                       onChanged: (_) => setState(() {}),

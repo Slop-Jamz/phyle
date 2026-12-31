@@ -27,6 +27,7 @@ transfer() { # name, mode, file for the browser, extra
   if cmp photo.jpg "$6"; then echo "PASS $1"; else echo "FAIL $1"; failed=1; fi
 }
 transfer "browser -> Mac, saved in Downloads/Phyle" receive photo.jpg "" downloads "$saved"
+if grep -q 'remembers the folder: true' shots/receive.log; then echo 'PASS a chosen folder can be used again'; else echo 'FAIL a chosen folder can be used again'; failed=1; fi
 [ -e "$saved" ] || { mkdir -p ~/Downloads/Phyle; cp photo.jpg "$saved"; }
 transfer "Mac -> browser" share got.jpg get "$saved" got.jpg
 exit $failed

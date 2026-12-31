@@ -73,7 +73,7 @@ def peer(mode, code, path):
     )
 
 
-def desktop_to_phone():
+def desktop_to_phone(folder="Download/Phyle"):
     tap(find(r"^\s*Receive\b"))
     code = re.search(r"[A-Z]{4}-\d{4}", find(r"[A-Z]{4}-\d{4}").text)[0]
     shot("2-receive")
@@ -90,10 +90,10 @@ def desktop_to_phone():
         raise RuntimeError("desktop peer failed")
     print(adb("shell", "ls -lR /sdcard/Download /sdcard/Android/data/app.phyle/files 2>&1", check=False))
     pulled = f"{OUT}/pulled.jpg"
-    adb("pull", "/sdcard/Download/Phyle/desktop photo.jpg", pulled)
+    adb("pull", f"/sdcard/{folder}/desktop photo.jpg", pulled)
     got = open(pulled, "rb").read()
     assert sha(got) == sha(data), f"file differs: {len(got)} bytes"
-    print(f"PASS desktop -> phone: {len(got)} bytes identical, in Download/Phyle")
+    print(f"PASS desktop -> phone: {len(got)} bytes identical, in {folder}")
 
 
 def phone_to_desktop():
@@ -251,6 +251,24 @@ def web_to_phone(browser_name):
     print(f"PASS {browser_name} -> phone: {names} identical")
 
 
+def chosen_folder():
+    """Settings: another save location, picked in Android's own screen."""
+    adb("shell", "mkdir", "-p", "/sdcard/Documents/Inbox")
+    tap(find(r"^\s*Settings\nTab"))
+    find(r"Default save location")
+    shot("12-settings")
+    tap(find(r"^\s*Change\s*$"))
+    time.sleep(3)
+    shot("13-folder-picker")
+    tap(find(r"^\s*Documents\s*$"))
+    tap(find(r"^\s*Inbox\s*$"))
+    tap(find(r"(?i)^\s*use this folder\s*$"))
+    tap(find(r"(?i)^\s*allow\s*$"))
+    find(r"Documents/Inbox")
+    shot("14-folder-chosen")
+    desktop_to_phone("Documents/Inbox")
+
+
 def phone_to_web():
     """The QR code on the phone's Send screen, opened in a browser. Runs
     last: the file and text of the earlier steps are still waiting to go."""
@@ -321,6 +339,7 @@ try:
         "phone to desktop": phone_to_desktop,
         "text round trip": text_round_trip,
         "phone to web": phone_to_web,
+        "chosen folder": chosen_folder,
     }
     for name, step in steps.items():
         try:

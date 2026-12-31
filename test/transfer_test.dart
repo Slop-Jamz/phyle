@@ -178,8 +178,8 @@ void main() {
         await sending;
         expect(fellBack, gone);
         expect(
-          File(saved.single.savedPath!).parent.path,
-          gone ? '${temp.path}/Phyle' : chosen.path,
+          File(saved.single.savedPath!).parent.path.replaceAll(r'\', '/'),
+          (gone ? '${temp.path}/Phyle' : chosen.path).replaceAll(r'\', '/'),
         );
         if (!gone) expect(chosen.listSync(), hasLength(1));
         expect(chosen.existsSync(), !gone);

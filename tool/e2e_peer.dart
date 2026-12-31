@@ -5,9 +5,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:phyle/mac_bridge.dart';
 import 'package:phyle/models.dart';
+import 'package:phyle/save_folder.dart';
 import 'package:phyle/signaling/auto_signaling.dart';
+import 'package:phyle/state/settings.dart';
 import 'package:phyle/transfer/peer_session.dart';
 import 'package:phyle/transfer/transfer_engine.dart';
 
@@ -50,6 +54,16 @@ Future<void> main() async {
       log('sent');
       await session.close();
     } else {
+      if (Platform.isMacOS) {
+        final folder = (await receiveDirectory()).path;
+        final token = await MacBridge.bookmark(folder);
+        final again = await openSaveLocation(
+          SaveLocation(label: folder, token: token),
+        );
+        log('remembers the folder: ${token != null && again != null}');
+        final wav = await rootBundle.load('assets/request.wav');
+        log('plays: ${await MacBridge.playSound(wav.buffer.asUint8List())}');
+      }
       final signaling = AutoSignaling.host(code);
       log('waiting');
       await signaling.peerJoined;
