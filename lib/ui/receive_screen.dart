@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -250,7 +251,10 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     final link = code == null ? null : PhyleConfig.webLink(code);
     return ScreenPage(
       title: 'Receive',
-      subtitle: 'Keep Phyle open on this screen while files arrive.',
+      subtitle: Platform.isAndroid
+          ? 'You can leave Phyle while files arrive. From this screen, it '
+                'also listens for 10 minutes after you leave.'
+          : 'Keep Phyle open on this screen while files arrive.',
       children: [
         TwoColumns(
           leftFlex: 5,

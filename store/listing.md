@@ -38,7 +38,9 @@ Files go directly between the two devices and are encrypted on the way. No ads, 
 ALSO ON YOUR COMPUTER
 Phyle is free for Windows and Mac, and sends to and from your phone.
 
-Good to know: both devices have to be online with Phyle open while files are moving. Some mobile networks and strict company networks block direct connections; using the same Wi-Fi helps.
+Transfers go on while you use other apps or turn the screen off.
+
+Good to know: both devices have to be online with Phyle running while files are moving. Some mobile networks and strict company networks block direct connections; using the same Wi-Fi helps.
 
 ## App content answers
 
@@ -48,6 +50,7 @@ Good to know: both devices have to be online with Phyle open while files are mov
 - **Target audience**: 18 and over (or 13+). Not aimed at children.
 - **Data safety**: Phyle collects and shares no data. Files and messages go end-to-end between the two devices at the user's request, which Google does not count as collection. Encrypted in transit: yes. The pairing and STUN servers see an IP address only to make the connection; it is not stored by us or used to locate or identify anyone.
 - **Government app / financial features / health / news**: no.
+- **Foreground service, data sync**: "Phyle sends and receives files the user chose, straight between two devices. The user starts it by tapping Send, or by opening the Receive screen. A notification shows the progress and has a Cancel or Stop button. If it were interrupted, the transfer would fail. It ends when the transfer does; waiting for a sender ends after 10 minutes." Needs a short video: start a transfer, go to the home screen, show the notification.
 - **Advertising ID**: not used.
 
 ## Pictures

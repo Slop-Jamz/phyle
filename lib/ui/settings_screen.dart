@@ -213,6 +213,19 @@ class SettingsScreen extends StatelessWidget {
         ),
         if (Platform.isAndroid) ...[
           const SizedBox(height: 12),
+          const GroupCard(
+            child: _Row(
+              icon: Icons.notifications_outlined,
+              title: 'Notifications',
+              subtitle: 'Incoming files and progress while you use other apps',
+              onTap: AndroidBridge.openNotificationSettings,
+              trailing: OutlinedButton(
+                onPressed: AndroidBridge.openNotificationSettings,
+                child: Text('Change'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           GroupCard(
             child: Column(
               children: [

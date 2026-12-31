@@ -1,9 +1,11 @@
 package app.phyle
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
@@ -25,6 +27,7 @@ import java.io.IOException
 import kotlin.concurrent.thread
 
 private const val CHOOSE_FOLDER = 7201
+private const val ASK_NOTIFICATIONS = 7202
 
 class MainActivity : FlutterActivity() {
     private var folderResult: MethodChannel.Result? = null
@@ -37,6 +40,32 @@ class MainActivity : FlutterActivity() {
         // Reopened from the recent apps, the old intent comes along again.
         val old = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !old) takeShared(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        TransferService.refused = false
+    }
+
+    /** The app's work ends with its screen, so nothing may claim otherwise. */
+    override fun onDestroy() {
+        TransferService.onAction = null
+        TransferService.hide()
+        TransferService.alert(this, null)
+        super.onDestroy()
+    }
+
+    /** Before Android 12, Back would close the app and end a transfer. */
+    override fun popSystemNavigator(): Boolean = moveTaskToBack(true)
+
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        val asked = getSharedPreferences("android", MODE_PRIVATE)
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return
+        if (asked.getBoolean("notifications", false)) return
+        asked.edit().putBoolean("notifications", true).apply()
+        requestPermissions(arrayOf(permission), ASK_NOTIFICATIONS)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -107,6 +136,9 @@ class MainActivity : FlutterActivity() {
         val old = File(cacheDir, "shared").listFiles().orEmpty()
         thread { old.forEach { it.deleteRecursively() } }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.phyle/android")
+        TransferService.onAction = { name, id ->
+            channel?.invokeMethod("action", mapOf("name" to name, "id" to id))
+        }
         channel!!.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "ready" -> {
@@ -124,6 +156,27 @@ class MainActivity : FlutterActivity() {
                         } else {
                             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         }
+                        result.success(null)
+                    }
+                    "running" -> {
+                        val status = call.arguments as Map<*, *>?
+                        if (status == null) TransferService.hide()
+                        else TransferService.show(this, status)
+                        result.success(null)
+                    }
+                    "alert" -> {
+                        TransferService.alert(this, call.arguments as Map<*, *>?)
+                        result.success(null)
+                    }
+                    "askForNotifications" -> {
+                        askForNotifications()
+                        result.success(null)
+                    }
+                    "openNotificationSettings" -> {
+                        startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                        )
                         result.success(null)
                     }
                     "publishDownload" -> {

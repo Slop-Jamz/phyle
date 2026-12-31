@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -42,15 +43,36 @@ class AndroidBridge {
     if (!Platform.isAndroid) return Future.value();
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'shared') onShared(call.arguments as Map);
+      if (call.method == 'action') {
+        final action = call.arguments as Map;
+        onAction?.call(action['name'] as String, action['id'] as int);
+      }
     });
     return _call<void>('ready');
   }
 
+  /// A button on a notification was pressed.
+  static void Function(String action, int id)? onAction;
+
+  /// Keeps Phyle running with a notification that says so; null ends it.
+  static void showRunning(Map<String, Object?>? status) =>
+      unawaited(_call<void>('running', status));
+
+  /// A notification about something new; null takes it away.
+  static void showAlert(Map<String, Object?>? alert) =>
+      unawaited(_call<void>('alert', alert));
+
+  /// Android 13 and newer: asks once whether Phyle may show notifications.
+  static void askForNotifications() =>
+      unawaited(_call<void>('askForNotifications'));
+
+  static void openNotificationSettings() =>
+      unawaited(_call<void>('openNotificationSettings'));
+
   /// Whether it plays.
   static Future<bool?> playSound(String asset) => _call('playSound', asset);
 
-  /// Android pauses apps when the screen turns off, which would break a
-  /// running transfer.
+  /// Wi-Fi is often slower while the screen is off.
   static Future<void> keepScreenOn(bool on) =>
       _call<void>('keepScreenOn', {'on': on});
 

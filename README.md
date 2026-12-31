@@ -39,6 +39,11 @@ question about an incoming file lets that device send without asking; both
 devices need Phyle 2.0. Windows can also start Phyle at login and add it to
 File Explorer's right-click menu, and Android has home screen widgets.
 
+On Android, transfers go on in the background and with the screen off. A
+notification shows the progress, and lets you accept incoming files. Phyle
+also listens for 10 minutes after you leave its Receive screen, so you can
+pass on the code.
+
 ## Download (Windows, 64-bit)
 
 **[Download Phyle for Windows](https://github.com/Slop-Jamz/phyle/raw/main/download/Phyle-windows-x64.zip)**,

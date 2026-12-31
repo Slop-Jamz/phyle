@@ -66,10 +66,11 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def peer(mode, code, path):
+def peer(mode, code, path, limit=None):
     return subprocess.Popen(
         ["xvfb-run", "-a", PEER], stdout=open(f"{OUT}/peer-{mode}.log", "w"), stderr=subprocess.STDOUT,
-        env={**os.environ, "PEER_MODE": mode, "PEER_CODE": code, "PEER_PATH": path, "LIBGL_ALWAYS_SOFTWARE": "1"},
+        env={**os.environ, "PEER_MODE": mode, "PEER_CODE": code, "PEER_PATH": path, "LIBGL_ALWAYS_SOFTWARE": "1",
+             **({"PEER_LIMIT": str(limit)} if limit else {})},
     )
 
 
@@ -305,7 +306,7 @@ def widgets():
         adb("shell", "input", "swipe", "900", "1200", "100", "1200", "200")
         time.sleep(1)
     shot("17-widget")
-    for label, expected in (("Receive", r"Keep Phyle open on this screen"), ("Paste", r"Files and text go directly"),
+    for label, expected in (("Receive", r"You can leave Phyle while files arrive"), ("Paste", r"Files and text go directly"),
                             ("Send", r"phone-file\.bin|Show roots")):
         tap(find(rf"^\s*{label}\s*$|\n\s*{label}\s*$"))
         find(expected, 20)
@@ -353,6 +354,125 @@ def phone_to_web():
     find(r"Sent 1 file to a web browser", 30)
     assert sha(open(f"{OUT}/web-got.bin", "rb").read()) == sha(open(f"{OUT}/phone-file.bin", "rb").read())
     print("PASS phone -> web browser: file identical")
+
+
+def asks_for_notifications():
+    tap(find(r"^\s*Receive\b"))
+    tap(find(r"^\s*Allow\s*$"))
+    find(r"[A-Z]{4}-\d{4}")
+    print("PASS asks once whether it may show notifications")
+
+
+def service():
+    """What Android knows about Phyle's background service, if it runs."""
+    seen = adb("shell", "dumpsys", "activity", "services", APP, check=False)
+    return "isForeground=true" in seen
+
+
+def wait_for_no_service(what):
+    end = time.time() + 20
+    while service():
+        if time.time() > end:
+            raise RuntimeError(f"still running in the background {what}")
+        time.sleep(1)
+
+
+def notifications(open_):
+    adb("shell", "cmd", "statusbar", "expand-notifications" if open_ else "collapse")
+    time.sleep(1.5)
+
+
+def screen(on):
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP" if on else "KEYCODE_SLEEP")
+    time.sleep(2)
+    if on:
+        adb("shell", "wm", "dismiss-keyguard")
+        time.sleep(1)
+
+
+def background_receive():
+    """Leave the app to pass on the code, then answer from the notification."""
+    tap(find(r"^\s*Receive\nTab"))
+    code = re.search(r"[A-Z]{4}-\d{4}", find(r"[A-Z]{4}-\d{4}").text)[0]
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(45)  # Android freezes an app that was left much sooner
+    assert service(), "not listening in the background"
+    notifications(True)
+    find(rf"Code {code}", 10)
+    shot("20-listening")
+    notifications(False)
+    data = os.urandom(SIZE * 5)
+    path = f"{OUT}/background.bin"
+    open(path, "wb").write(data)
+    p = peer("send", code, path)
+    time.sleep(12)
+    notifications(True)
+    find(r"wants to send you 1 file", 30)
+    shot("21-offer-notification")
+    accept = find(r"(?i)^\s*accept\s*$", 5, required=False)
+    if not accept:  # folded up
+        tap(find(r"(?i)expand", 5))
+        accept = find(r"(?i)^\s*accept\s*$", 5)
+    tap(accept)
+    screen(False)
+    if p.wait(120):
+        raise RuntimeError("desktop peer failed")
+    screen(True)
+    notifications(True)
+    find(r"Received 1 file", 30)
+    shot("22-received-notification")
+    notifications(False)
+    adb("pull", "/sdcard/Download/Phyle/background.bin", f"{OUT}/pulled")
+    assert sha(open(f"{OUT}/pulled", "rb").read()) == sha(data), "file differs"
+    print("PASS background: listened, accepted from the notification, received with the screen off")
+    notifications(True)
+    tap(find(r"(?i)^\s*stop\s*$|\bready to receive\b", 10))
+    if service():
+        stop = find(r"(?i)^\s*stop\s*$", 5, required=False)
+        if stop:
+            tap(stop)
+    notifications(False)
+    wait_for_no_service("after Stop")
+    print("PASS background: Stop ends the listening")
+    reopen()
+
+
+def reopen():
+    adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
+    find(r"^\s*Settings\nTab", 20)
+
+
+def background_send():
+    """A slow transfer that takes most of a minute, with the screen off."""
+    received = f"{OUT}/received-background"
+    os.makedirs(received, exist_ok=True)
+    tap(find(r"^\s*Send\nTab"))
+    code = "TEST-" + str(int.from_bytes(os.urandom(2), "big") % 9000 + 1000)
+    p = peer("receive", code, received, limit=400_000)
+    send_with_code(code)
+    find(r"\d+% \u00b7|MB of|KB of", 60)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    assert service(), "no background service"
+    notifications(True)
+    find(r"Sending to", 10)
+    shot("23-sending-notification")
+    notifications(False)
+    screen(False)
+    started = time.time()
+    if p.wait(150):
+        raise RuntimeError("desktop peer failed")
+    took = time.time() - started
+    screen(True)
+    notifications(True)
+    find(r"Sent 1 file", 30)
+    shot("24-sent-notification")
+    notifications(False)
+    got = open(f"{received}/phone-file.bin", "rb").read()
+    assert sha(got) == sha(open(f"{OUT}/phone-file.bin", "rb").read()), "file differs"
+    assert took > 25, f"too quick to say anything: {took:.0f} s"
+    wait_for_no_service("after sending")
+    print(f"PASS background: went on sending for {took:.0f} s with the screen off, then stopped")
+    reopen()
 
 
 def on_wifi():
@@ -405,6 +525,7 @@ def settings():
     time.sleep(5)
     settle()  # it would run twice at once on a screen that reloads
     adb("shell", "pm", "clear", APP)
+    adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c")
     adb(*launch)
     end, lines = time.time() + 330, []
@@ -431,12 +552,15 @@ try:
     starts = settle()
     shot("1-send")
     steps = {
+        "asks for notifications": asks_for_notifications,
         "web chromium": lambda: web_to_phone("chromium"),
         "web firefox": lambda: web_to_phone("firefox"),
         "desktop to phone": desktop_to_phone,
         "phone to desktop": phone_to_desktop,
         "text round trip": text_round_trip,
         "phone to web": phone_to_web,
+        "background send": background_send,
+        "background receive": background_receive,
         "chosen folder": chosen_folder,
         "shared text": shared_text,
         "widgets": widgets,

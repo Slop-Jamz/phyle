@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../android_bridge.dart';
 import '../file_groups.dart';
 import '../models.dart';
 import '../state/phyle_controller.dart';
@@ -213,7 +214,11 @@ class _PhyleAppState extends State<PhyleApp> {
         SessionPhase.error,
       }.contains(_controller.phase);
 
-  void _open(int tab) => setState(() => _tab = tab);
+  void _open(int tab) {
+    setState(() => _tab = tab);
+    _controller.receiveOpen = tab == 1;
+    if (tab == 1) AndroidBridge.askForNotifications();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(

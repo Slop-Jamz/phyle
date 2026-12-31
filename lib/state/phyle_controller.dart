@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../android_background.dart';
 import '../android_bridge.dart';
 import '../config.dart';
 import '../file_groups.dart';
@@ -95,6 +96,13 @@ class PhyleController extends ChangeNotifier {
   SaveLocation? get saveLocation => offerLocation ?? settings.saveLocation;
   String get saveLabel => saveLocation?.label ?? defaultSaveLabel;
 
+  static const declined = 'Transfer declined.';
+
+  AndroidBackground? _background;
+
+  /// Whether the Receive screen is the one in view.
+  bool receiveOpen = false;
+
   // Receive side
   String? roomCode;
   bool get isReceiving => roomCode != null;
@@ -173,6 +181,7 @@ class PhyleController extends ChangeNotifier {
     await WindowsBridge.listenForFiles(
       (paths) => handed.add(Handed(paths: paths)),
     );
+    if (Platform.isAndroid) _background = AndroidBackground(this)..start();
     if (Platform.isWindows) {
       // Started hidden, the Receive screen may never be drawn.
       Timer(const Duration(seconds: 3), () {
@@ -424,7 +433,7 @@ class PhyleController extends ChangeNotifier {
             );
       phase = SessionPhase.done;
       statusMessage = saved.isEmpty
-          ? 'Transfer declined.'
+          ? declined
           : 'Received ${describeItems(saved.length - texts.length, texts.length)}.'
                 '${fellBack && saved.length > texts.length ? ' Saved in $defaultSaveLabel, because $wanted could not be used.' : ''}';
       if (saved.isNotEmpty) {
@@ -541,6 +550,7 @@ class PhyleController extends ChangeNotifier {
         PeerSession.connectAsSender,
   }) async {
     if (_activeSession != null || files.isEmpty) return;
+    AndroidBridge.askForNotifications();
     phase = SessionPhase.connecting;
     final textCount = files.where((f) => f.isText).length;
     transfer = TransferInfo(
@@ -635,6 +645,7 @@ class PhyleController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _background?.dispose();
     unawaited(_nearbySub.cancel());
     unawaited(handed.close());
     unawaited(_shareHost?.close());
