@@ -1,0 +1,34 @@
+#!/bin/bash
+# A web browser on the same network as a desktop Phyle whose firewall blocks
+# incoming connections, as Windows does. Usage: <peer executable>
+set -e
+peer=$1; dir=$(mktemp -d); code="TEST-$((RANDOM % 9000 + 1000))"
+if ! ip netns list | grep -q phone; then
+  sudo ip netns add phone
+  sudo ip link add home0 type veth peer name wifi0 netns phone
+  sudo ip addr add 10.9.0.1/24 dev home0; sudo ip link set home0 up
+  sudo ip netns exec phone ip addr add 10.9.0.2/24 dev wifi0
+  sudo ip netns exec phone ip link set wifi0 up
+  sudo ip netns exec phone ip link set lo up
+  sudo ip netns exec phone ip route add default via 10.9.0.1
+  sudo mkdir -p /etc/netns/phone; echo nameserver 8.8.8.8 | sudo tee /etc/netns/phone/resolv.conf > /dev/null
+  sudo sysctl -qw net.ipv4.ip_forward=1
+  sudo iptables -t nat -A POSTROUTING -s 10.9.0.0/24 ! -o home0 -j MASQUERADE
+  sudo iptables -I FORWARD -i home0 -j ACCEPT; sudo iptables -I FORWARD -o home0 -j ACCEPT
+  # The firewall: only replies get in, plus mDNS answers.
+  sudo iptables -A INPUT -i home0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  sudo iptables -A INPUT -i home0 -p udp --sport 5353 -j ACCEPT
+  sudo iptables -A INPUT -i home0 -j DROP
+fi
+head -c 20000000 /dev/urandom > "$dir/photo.jpg"; mkdir "$dir/in"
+PEER_MODE=receive PEER_CODE=$code PEER_PATH="$dir/in" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$peer" > "$dir/log" 2>&1 & pid=$!
+sleep 6
+chmod -R a+rX "$dir"
+sudo ip netns exec phone sudo -u "$USER" env HOME="$HOME" ~/pw/bin/python "$(dirname "$0")/e2e_browser_lan.py" "$code" "$dir/photo.jpg" && ok=1 || ok=0
+if [ $ok = 1 ]; then wait $pid || true; else kill $pid 2>/dev/null || true; fi
+grep '^peer:' "$dir/log" | cut -c1-300 || true
+if [ $ok = 1 ] && cmp "$dir/photo.jpg" "$dir/in/photo.jpg"; then
+  echo "PASS browser -> firewalled desktop on the same network"
+else
+  echo "FAIL browser -> firewalled desktop on the same network"; exit 1
+fi
