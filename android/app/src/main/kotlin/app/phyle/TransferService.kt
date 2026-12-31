@@ -127,6 +127,7 @@ class TransferService : Service() {
                 .setContentText(alert["text"] as String)
                 .setContentIntent(open(context))
                 .setAutoCancel(true)
+                .setGroup(ALERT_CHANNEL) // or Android stacks the two, hiding Accept
                 .setCategory(Notification.CATEGORY_STATUS)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
             if (offer != null) {
@@ -148,6 +149,7 @@ class TransferService : Service() {
                 .setContentText(status["text"] as String)
                 .setContentIntent(open(context))
                 .setOngoing(true)
+                .setGroup(RUNNING_CHANNEL)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setCategory(Notification.CATEGORY_PROGRESS)

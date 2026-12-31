@@ -391,6 +391,19 @@ def screen(on):
         time.sleep(1)
 
 
+def press(title, label):
+    """A button of the notification with that title, unfolded if need be."""
+    exact = rf"(?i)^\s*{label}\s*$"
+    for _ in range(4):
+        if button := find(exact, 2, required=False):
+            return tap(button)
+        y = find(title, 5).y
+        arrows = [n for n in nodes() if re.search(r"(?i)^\s*expand\s*$", n.text) and n.h > 0]
+        if arrows:
+            tap(min(arrows, key=lambda n: abs(n.y - y)))
+    tap(find(exact, 5))
+
+
 def background_receive():
     """Leave the app to pass on the code, then answer from the notification."""
     tap(find(r"^\s*Receive\nTab"))
@@ -410,11 +423,7 @@ def background_receive():
     notifications(True)
     find(r"wants to send you 1 file", 30)
     shot("21-offer-notification")
-    accept = find(r"(?i)^\s*accept\s*$", 5, required=False)
-    if not accept:  # folded up
-        tap(find(r"(?i)expand", 5))
-        accept = find(r"(?i)^\s*accept\s*$", 5)
-    tap(accept)
+    press(r"wants to send you 1 file", "accept")
     screen(False)
     if p.wait(120):
         raise RuntimeError("desktop peer failed")
@@ -427,11 +436,7 @@ def background_receive():
     assert sha(open(f"{OUT}/pulled", "rb").read()) == sha(data), "file differs"
     print("PASS background: listened, accepted from the notification, received with the screen off")
     notifications(True)
-    tap(find(r"(?i)^\s*stop\s*$|\bready to receive\b", 10))
-    if service():
-        stop = find(r"(?i)^\s*stop\s*$", 5, required=False)
-        if stop:
-            tap(stop)
+    press(r"Ready to receive", "stop")
     notifications(False)
     wait_for_no_service("after Stop")
     print("PASS background: Stop ends the listening")
@@ -449,9 +454,9 @@ def background_send():
     os.makedirs(received, exist_ok=True)
     tap(find(r"^\s*Send\nTab"))
     code = "TEST-" + str(int.from_bytes(os.urandom(2), "big") % 9000 + 1000)
-    p = peer("receive", code, received, limit=400_000)
+    p = peer("receive", code, received, limit=300_000)
     send_with_code(code)
-    find(r"\d+% \u00b7|MB of|KB of", 60)
+    find(r"\d+%|of \d[\d.]* MB", 60)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     assert service(), "no background service"
     notifications(True)
