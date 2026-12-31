@@ -24,6 +24,9 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 /** An error whose message is meant for the person using the page. */
 class Problem extends Error {}
 
+/** The devices found each other, but no direct link opened. */
+class NoLink extends Problem {}
+
 function normalizeCode(input) {
   const cleaned = input.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return /^[A-Z]{4}[0-9]{4}$/.test(cleaned)
@@ -371,7 +374,7 @@ class Peer {
     } catch (e) {
       if (this.cancelled) throw e;
       await this.observe();
-      throw new Problem('Could not connect directly to the other device. Some networks block this. Try a different Wi-Fi or mobile data.');
+      throw new NoLink('Could not connect directly to the other device. Some networks block this. Try a different Wi-Fi or mobile data.');
     } finally {
       clearInterval(this.observer);
     }
@@ -405,6 +408,17 @@ class Peer {
     this.meeting.close();
     this.pc.close();
   }
+}
+
+/** Android can keep a browser away from devices on the same Wi-Fi. The page
+ *  cannot tell for sure, so this is advice for when the link failed. */
+function localNetworkHelp(ua = navigator.userAgent) {
+  if (!/Android/.test(ua)) return '';
+  const browser = /Firefox/.test(ua) ? 'Firefox' : /SamsungBrowser/.test(ua) ? 'Samsung Internet'
+    : /EdgA/.test(ua) ? 'Edge' : /OPR/.test(ua) ? 'Opera' : /Chrome/.test(ua) ? 'Chrome' : 'your browser';
+  return `On the same Wi-Fi as the other device? Android may be keeping ${browser} away from it. `
+    + `Open Settings → Apps → ${browser} → Permissions and allow "Nearby devices" or "Local network". `
+    + 'If the browser itself asks about local devices, tap Allow. Then try again.\n\n';
 }
 
 function deviceName() {
@@ -563,7 +577,8 @@ async function start() {
       if (active && !active.gone && active.channel?.readyState === 'open') active.tell({ t: 'cancel' });
     } catch { /* already gone */ }
     show(e instanceof Problem ? e.message : 'Something went wrong. Please try again.',
-      active && !active.cancelled ? `Details: ${active.summary()}` : '', { state: 'bad' });
+      active && !active.cancelled
+        ? `${e instanceof NoLink ? localNetworkHelp() : ''}Details: ${active.summary()}` : '', { state: 'bad' });
   } finally {
     const peer = active;
     active = null;
