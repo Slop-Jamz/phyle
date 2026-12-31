@@ -179,12 +179,34 @@ def web_to_phone(browser_name):
     print(f"PASS {browser_name} -> phone: {names} identical")
 
 
+def screen_starts():
+    # Every start of the app's screen logs this once.
+    return adb("logcat", "-d", check=False).count("Using the Impeller rendering backend")
+
+
+def settle():
+    """A new emulator drops its mobile network, and reloads a just installed
+    app's screen, while it finishes starting. Wait for 30 quiet seconds."""
+    seen, quiet, end = screen_starts(), time.time(), time.time() + 150
+    while time.time() - quiet < 30:
+        if time.time() > end:
+            raise RuntimeError("the app's screen keeps reloading")
+        time.sleep(3)
+        if (now := screen_starts()) != seen:
+            seen, quiet = now, time.time()
+    print("settled after", seen, "screen start(s)")
+    return seen
+
+
+adb("shell", "svc", "data", "disable")  # Wi-Fi only
 adb("install", "-r", APK)
+adb("logcat", "-G", "16M")
 adb("logcat", "-c")
 adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
 failed = False
 try:
     find(r"Tap to choose files", 60)
+    starts = settle()
     shot("1-send")
     steps = {
         "web chromium": lambda: web_to_phone("chromium"),
@@ -199,6 +221,9 @@ try:
             failed = True
             print(f"FAIL {name}: {type(e).__name__}: {e}")
             shot("fail-" + name.replace(" ", "-"))
+    if screen_starts() != starts:
+        failed = True
+        print("FAIL the app's screen reloaded during the transfers")
 finally:
     for name in ("send", "receive"):
         if os.path.exists(f"{OUT}/peer-{name}.log"):
