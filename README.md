@@ -1,6 +1,6 @@
 # Phyle
 
-Peer-to-peer file transfer with an Apple-like UI. One Flutter codebase
+Peer-to-peer file transfer with a clean UI. One Flutter codebase
 for **Windows, macOS, Android, and iOS**. No account, no upload, no
 cloud copy of your files — they move directly between the two devices
 over an encrypted WebRTC data channel.
