@@ -22,6 +22,11 @@ if ! ip netns list | grep -q phone; then
   sudo iptables -A INPUT -i home0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   sudo iptables -A INPUT -i home0 -p udp --sport 5353 -j ACCEPT
   sudo iptables -A INPUT -i home0 -j DROP
+  # Many home routers do not loop traffic between two of their own devices
+  # back in through the internet side. Only STUN and DNS may use UDP there.
+  sudo iptables -I FORWARD -i home0 -p udp -m multiport ! --dports 53,19302 -j DROP
+  sudo iptables -I OUTPUT ! -o home0 -p udp -m multiport ! --dports 53,19302 -j DROP
+  sudo iptables -I OUTPUT -o lo -j ACCEPT
 fi
 head -c 20000000 /dev/urandom > "$dir/photo.jpg"; mkdir "$dir/in"
 PEER_MODE=receive PEER_CODE=$code PEER_PATH="$dir/in" LIBGL_ALWAYS_SOFTWARE=1 timeout 200 xvfb-run -a "$peer" > "$dir/log" 2>&1 & pid=$!
