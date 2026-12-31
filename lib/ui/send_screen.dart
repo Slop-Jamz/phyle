@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../config.dart';
 import '../models.dart';
 import '../state/phyle_controller.dart';
+import 'code_formatter.dart';
 import 'widgets.dart';
 
 class SendScreen extends StatefulWidget {
@@ -389,6 +390,8 @@ class _SendScreenState extends State<SendScreen> {
                       controller: _codeController,
                       textCapitalization: TextCapitalization.characters,
                       autocorrect: false,
+                      enableSuggestions: false,
+                      inputFormatters: [CodeFormatter()],
                       style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,

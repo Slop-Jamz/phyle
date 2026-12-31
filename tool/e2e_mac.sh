@@ -1,11 +1,11 @@
 #!/bin/bash
 # Opens the shipped Mac app, then transfers a file each way between a web
 # browser and Phyle's own code, inside the same sandbox as the shipped app.
-# Expects Phyle-mac.zip and peer.zip (see .github/workflows/mac-build.yml).
+# Expects Phyle-macos.zip and peer.zip (see .github/workflows/mac-build.yml).
 set -e
 sw_vers -productVersion; uname -m
 mkdir -p shots app peer
-ditto -x -k Phyle-mac.zip app; ditto -x -k peer.zip peer
+ditto -x -k Phyle-macos.zip app; ditto -x -k peer.zip peer
 codesign --verify --deep --strict app/Phyle.app
 
 open -n app/Phyle.app; sleep 15

@@ -39,6 +39,27 @@ function normalizeCode(input) {
     : null;
 }
 
+/** What the code box shows after an edit: capitals, the dash, 8 characters.
+ *  Keep in step with lib/ui/code_formatter.dart. Returns [text, cursor]. */
+function formatCode(before, text, cursor) {
+  const clean = (s) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const cleaned = clean(text);
+  if (cleaned.length > 8) {
+    // Pasted with something around it, such as the whole link.
+    const found = /(?<![A-Z0-9])([A-Z]{4})[\s-]?([0-9]{4})(?![A-Z0-9])/.exec(text.toUpperCase());
+    if (found) return [`${found[1]}-${found[2]}`, 9];
+    return [before, Math.min(cursor - 1, before.length)]; // already full
+  }
+  const growing = text.length > before.length;
+  // While deleting, the dash goes too; else backspace would get stuck on it.
+  const dash = cleaned.length > 4 || (cleaned.length === 4 && growing);
+  const at = clean(text.slice(0, cursor)).length;
+  return [
+    dash ? `${cleaned.slice(0, 4)}-${cleaned.slice(4)}` : cleaned,
+    at + (dash && (at > 4 || (at === 4 && growing)) ? 1 : 0),
+  ];
+}
+
 // ---------------------------------------------------------------- pairing
 
 function concat(...parts) {
@@ -849,7 +870,17 @@ $('picker').onchange = () => {
   $('picker').value = '';
 };
 $('text').oninput = render;
+let codeBefore = '';
+$('code').addEventListener('beforeinput', () => { codeBefore = $('code').value; });
 $('code').oninput = () => {
+  const box = $('code');
+  const [text, cursor] = formatCode(codeBefore, box.value, box.selectionStart);
+  // The style shows capitals. Rewriting what a phone keyboard is still
+  // composing can double letters, so only touch it for the dash.
+  if (text !== box.value.toUpperCase()) {
+    box.value = text;
+    box.setSelectionRange(cursor, cursor);
+  }
   $('hint').textContent = "It's on the Receive screen in Phyle.";
   render();
 };
